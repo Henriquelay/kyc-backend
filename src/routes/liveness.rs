@@ -64,7 +64,7 @@ async fn handler(
 ) -> Json<Ack> {
     let ack = Ack::from_session_id(liveness.session_id);
 
-    tokio::spawn(async move { worker.work(&liveness.session_id).await });
+    tokio::spawn(async move { worker.work_liveness(&liveness.session_id).await });
 
     Json(ack)
 }

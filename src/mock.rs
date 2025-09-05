@@ -57,6 +57,7 @@ impl Worker {
         self.sessions.create_session().await
     }
 
+    /// Simulates a workload for the current stage on the session
     pub(crate) async fn work(&mut self, session_id: &Uuid) -> Result<(), WorkError> {
         // We don't need to check for current stage here since the type system enforces it to be as we defined it
         let session = self
@@ -75,17 +76,27 @@ impl Worker {
         }
     }
 
-    pub(crate) async fn work_liveness(&self, session_id: &Uuid) -> Result<(), WorkError> {
-        if let Err(err) = self.sessions.advance_liveliness(session_id).await {
-            return Err(err)?;
+    /// Simulates a workload for the liveness check
+    pub(crate) async fn work_liveness(&mut self, session_id: &Uuid) -> Result<(), WorkError> {
+        // The extra scope ensures we drop the lock before simulating work
+        {
+            if let Err(err) = self.sessions.advance_liveliness(session_id).await {
+                return Err(err)?;
+            }
         }
-        Ok(())
+        self.mock.simulate_work().await;
+        Ok(self.sessions.advance_liveliness(session_id).await?)
     }
 
-    pub(crate) async fn work_scan(&self, session_id: &Uuid) -> Result<(), WorkError> {
-        if let Err(err) = self.sessions.advance_scan(session_id).await {
-            return Err(err)?;
+    /// Simulates a workload for the scan check
+    pub(crate) async fn work_scan(&mut self, session_id: &Uuid) -> Result<(), WorkError> {
+        // The extra scope ensures we drop the lock before simulating work
+        {
+            if let Err(err) = self.sessions.advance_scan(session_id).await {
+                return Err(err)?;
+            }
         }
-        Ok(())
+        self.mock.simulate_work().await;
+        Ok(self.sessions.advance_scan(session_id).await?)
     }
 }
