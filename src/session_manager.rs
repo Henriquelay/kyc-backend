@@ -1,15 +1,13 @@
-//! Typestate pattern for flow control. This makes it strict that you can only
-//! call certain functions when in the correct state, maintaining the correct
-//! business logic. This is modeled using types, thus enforced at compilation time
-
-// Here, we define methods that only take self in order to consume it
-#![allow(clippy::unused_self)]
-
-use std::{collections::HashMap, marker::PhantomData, sync::Arc};
+use std::{
+    collections::{HashMap, hash_map::Entry},
+    sync::Arc,
+};
 
 use chrono::{DateTime, Utc};
 use tokio::sync::RwLock;
 use uuid::Uuid;
+
+use crate::mock::WorkError;
 
 /// Trait representing a single stage in the session flow
 pub trait Stage {}
@@ -27,30 +25,44 @@ macro_rules! stage {
     };
 }
 
+stage!(WaitingPhoneNumber);
 stage!(ProcessingPhoneNumber);
-stage!(FinishedPhoneNumber);
+stage!(WaitingOTP);
 stage!(ProcessingOTP);
-stage!(FinishedOTP);
+stage!(WaitingDetails);
 stage!(ProcessingDetails);
-stage!(FinishedDetails);
+stage!(WaitingSSN);
 stage!(ProcessingSSN);
-stage!(FinishedSSN);
+stage!(Finished);
+
+#[derive(Debug, Clone, Copy, Default)]
+pub enum FreeStage {
+    #[default]
+    NotStarted,
+    Processing,
+    Finished(Result<(), WorkError>),
+}
+
+impl FreeStage {
+    fn advance(&self) -> Option<Self> {
+        match self {
+            FreeStage::NotStarted => Some(FreeStage::Processing),
+            FreeStage::Processing => Some(FreeStage::Finished(Ok(()))),
+            FreeStage::Finished(_) => None,
+        }
+    }
+}
 
 /// Represents the current stage of the session flow, along with metadata
 #[derive(Debug, Clone, Copy, Default)]
-pub struct Session<S>
-where
-    S: Stage,
-{
+pub struct Session {
     created_at: DateTime<Utc>,
     last_updated_at: DateTime<Utc>,
-    stage: PhantomData<S>,
+    liveness: FreeStage,
+    scan: FreeStage,
 }
 
-impl<S> Session<S>
-where
-    S: Stage,
-{
+impl Session {
     /// Starts a new stage from the initial state
     #[must_use = "This does not have any side effects"]
     pub fn new() -> Self {
@@ -58,7 +70,8 @@ where
         Session {
             created_at: now,
             last_updated_at: now,
-            stage: PhantomData,
+            liveness: FreeStage::NotStarted,
+            scan: FreeStage::NotStarted,
         }
     }
 
@@ -73,85 +86,153 @@ where
     pub fn last_updated_at(&self) -> DateTime<Utc> {
         self.last_updated_at
     }
-}
 
-/// Macro to implement transition methods between stages
-macro_rules! transition {
-    ($from:ty => $to:ty) => {
-        impl Session<$from> {
-            /// Transition to the next stage
-            #[must_use = "This does not have any side effects"]
-            pub fn transition(self) -> Session<$to> {
-                Session {
-                    created_at: self.created_at,
-                    last_updated_at: Utc::now(),
-                    stage: PhantomData,
-                }
-            }
-        }
-    };
-}
+    #[must_use = "A None indicates that the stage cannot be advanced, for it is already finished"]
+    fn advance_liveliness(&mut self) -> Option<()> {
+        self.liveness = self.liveness.advance()?;
+        Some(())
+    }
 
-transition!(ProcessingPhoneNumber => FinishedPhoneNumber);
-transition!(FinishedPhoneNumber => ProcessingOTP);
-transition!(ProcessingOTP => FinishedOTP);
-transition!(FinishedOTP => ProcessingDetails);
-transition!(ProcessingDetails => FinishedDetails);
-transition!(FinishedDetails => ProcessingSSN);
-transition!(ProcessingSSN => FinishedSSN);
+    #[must_use = "A None indicates that the stage cannot be advanced, for it is already finished"]
+    fn advance_scan(&mut self) -> Option<()> {
+        self.scan = self.scan.advance()?;
+        Some(())
+    }
+}
 
 /// Union type representing all possible session stages in a single simple type
 #[derive(Debug, Clone, Copy)]
 pub enum SessionStage {
+    /// Waiting for phone number stage
+    WaitingPhoneNumber(Session),
     /// Processing phone number stage
-    ProcessingPhoneNumber(Session<ProcessingPhoneNumber>),
+    ProcessingPhoneNumber(Session),
     /// Finished phone number stage
-    FinishedPhoneNumber(Session<FinishedPhoneNumber>),
+    WaitingOTP(Session),
     /// Processing OTP stage
-    ProcessingOTP(Session<ProcessingOTP>),
+    ProcessingOTP(Session),
     /// Finished OTP stage
-    FinishedOTP(Session<FinishedOTP>),
+    WaitingDetails(Session),
     /// Processing details stage
-    ProcessingDetails(Session<ProcessingDetails>),
+    ProcessingDetails(Session),
     /// Finished details stage
-    FinishedDetails(Session<FinishedDetails>),
+    WaitingSSN(Session),
     /// Processing SSN stage
-    ProcessingSSN(Session<ProcessingSSN>),
+    ProcessingSSN(Session),
     /// Finished SSN stage
-    FinishedSSN(Session<FinishedSSN>),
+    Finished(Session),
+}
+
+pub enum StageKind {
+    Waiting,
+    Processing,
+    Finished,
 }
 
 impl SessionStage {
+    #[must_use]
+    pub fn kind(&self) -> StageKind {
+        match self {
+            SessionStage::WaitingPhoneNumber(_) => StageKind::Waiting,
+            SessionStage::ProcessingPhoneNumber(_) => StageKind::Processing,
+            SessionStage::WaitingOTP(_) => StageKind::Waiting,
+            SessionStage::ProcessingOTP(_) => StageKind::Processing,
+            SessionStage::WaitingDetails(_) => StageKind::Waiting,
+            SessionStage::ProcessingDetails(_) => StageKind::Processing,
+            SessionStage::WaitingSSN(_) => StageKind::Waiting,
+            SessionStage::ProcessingSSN(_) => StageKind::Processing,
+            SessionStage::Finished(_) => StageKind::Finished,
+        }
+    }
+
+    #[must_use = "This does not have any side effects"]
+    fn session_owned(self) -> Session {
+        match self {
+            SessionStage::WaitingPhoneNumber(session)
+            | SessionStage::ProcessingPhoneNumber(session)
+            | SessionStage::WaitingOTP(session)
+            | SessionStage::ProcessingOTP(session)
+            | SessionStage::WaitingDetails(session)
+            | SessionStage::ProcessingDetails(session)
+            | SessionStage::WaitingSSN(session)
+            | SessionStage::ProcessingSSN(session)
+            | SessionStage::Finished(session) => session,
+        }
+    }
+
+    #[must_use = "This does not have any side effects"]
+    pub fn session_ref(&self) -> &Session {
+        match self {
+            SessionStage::WaitingPhoneNumber(session)
+            | SessionStage::ProcessingPhoneNumber(session)
+            | SessionStage::WaitingOTP(session)
+            | SessionStage::ProcessingOTP(session)
+            | SessionStage::WaitingDetails(session)
+            | SessionStage::ProcessingDetails(session)
+            | SessionStage::WaitingSSN(session)
+            | SessionStage::ProcessingSSN(session)
+            | SessionStage::Finished(session) => session,
+        }
+    }
+
+    #[must_use = "This does not have any side effects"]
+    fn session_mut(&mut self) -> &mut Session {
+        match self {
+            SessionStage::WaitingPhoneNumber(session)
+            | SessionStage::ProcessingPhoneNumber(session)
+            | SessionStage::WaitingOTP(session)
+            | SessionStage::ProcessingOTP(session)
+            | SessionStage::WaitingDetails(session)
+            | SessionStage::ProcessingDetails(session)
+            | SessionStage::WaitingSSN(session)
+            | SessionStage::ProcessingSSN(session)
+            | SessionStage::Finished(session) => session,
+        }
+    }
+
     /// Transitions the session stage to the next stage
     #[must_use = "This does not have any side effects"]
-    pub fn transition(self) -> Option<Self> {
+    fn transition(self) -> Option<Self> {
         Some(match self {
-            SessionStage::ProcessingPhoneNumber(session) => {
-                SessionStage::FinishedPhoneNumber(session.transition())
+            SessionStage::WaitingPhoneNumber(session) => {
+                SessionStage::ProcessingPhoneNumber(session)
             }
-            SessionStage::FinishedPhoneNumber(session) => {
-                SessionStage::ProcessingOTP(session.transition())
-            }
-            SessionStage::ProcessingOTP(session) => SessionStage::FinishedOTP(session.transition()),
-            SessionStage::FinishedOTP(session) => {
-                SessionStage::ProcessingDetails(session.transition())
-            }
-            SessionStage::ProcessingDetails(session) => {
-                SessionStage::FinishedDetails(session.transition())
-            }
-            SessionStage::FinishedDetails(session) => {
-                SessionStage::ProcessingSSN(session.transition())
-            }
-            SessionStage::ProcessingSSN(session) => SessionStage::FinishedSSN(session.transition()),
-            SessionStage::FinishedSSN(_session) => {
+            SessionStage::ProcessingPhoneNumber(session) => SessionStage::WaitingOTP(session),
+            SessionStage::WaitingOTP(session) => SessionStage::ProcessingOTP(session),
+            SessionStage::ProcessingOTP(session) => SessionStage::WaitingDetails(session),
+            SessionStage::WaitingDetails(session) => SessionStage::ProcessingDetails(session),
+            SessionStage::ProcessingDetails(session) => SessionStage::WaitingSSN(session),
+            SessionStage::WaitingSSN(session) => SessionStage::ProcessingSSN(session),
+            SessionStage::ProcessingSSN(session) => SessionStage::Finished(session),
+            SessionStage::Finished(_session) => {
                 return None;
             }
         })
     }
+
+    #[must_use = "This does not have any side effects"]
+    pub fn created_at(&self) -> DateTime<Utc> {
+        self.session_ref().created_at
+    }
+
+    #[must_use = "This does not have any side effects"]
+    pub fn last_updated_at(&self) -> DateTime<Utc> {
+        self.session_ref().last_updated_at()
+    }
+
+    #[must_use = "This does not have any side effects"]
+    pub fn liveness(&self) -> FreeStage {
+        self.session_ref().liveness
+    }
+
+    #[must_use = "This does not have any side effects"]
+    pub fn scan(&self) -> FreeStage {
+        self.session_ref().scan
+    }
 }
 
 /// Session-related operation errors
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, thiserror::Error, Clone, Copy)]
 pub enum SessionError {
     #[error("Session not found")]
     SessionNotFound,
@@ -175,24 +256,19 @@ impl SessionManager {
 
     /// Creates a new session
     pub async fn create_session(&self) -> Uuid {
-        let mut session_id = Uuid::new_v4();
-
         let mut sessions = self.sessions.write().await;
         // retries creating a session until it succeeds
-        while sessions.contains_key(&session_id) {
-            session_id = Uuid::new_v4();
+        loop {
+            let session_id = Uuid::new_v4();
+            let entry = sessions.entry(session_id);
+            match entry {
+                Entry::Vacant(entry) => {
+                    entry.insert(SessionStage::ProcessingPhoneNumber(Session::new()));
+                    return session_id;
+                }
+                Entry::Occupied(_) => {}
+            }
         }
-
-        if let Some(session) = sessions.insert(
-            session_id,
-            SessionStage::ProcessingPhoneNumber(Session::new()),
-        ) {
-            // We just checked for an existing session with the same ID, and this is the only place that adds a new session into the hashmap
-            unreachable!(
-                "Session ID collision detected: {session_id}, existing session: {session:?}"
-            );
-        }
-        session_id
     }
 
     /// Retrieves a session by its ID
@@ -210,6 +286,30 @@ impl SessionManager {
         *stage = stage
             .transition()
             .ok_or(SessionError::SessionAlreadyFinished)?;
+
+        Ok(())
+    }
+
+    pub async fn advance_liveliness(&self, session_id: &Uuid) -> Result<(), SessionError> {
+        let mut sessions = self.sessions.write().await;
+        let stage = sessions
+            .get_mut(session_id)
+            .ok_or(SessionError::SessionNotFound)?;
+        if stage.session_mut().advance_liveliness().is_none() {
+            return Err(SessionError::SessionAlreadyFinished);
+        }
+
+        Ok(())
+    }
+
+    pub async fn advance_scan(&self, session_id: &Uuid) -> Result<(), SessionError> {
+        let mut sessions = self.sessions.write().await;
+        let stage = sessions
+            .get_mut(session_id)
+            .ok_or(SessionError::SessionNotFound)?;
+        if stage.session_mut().advance_scan().is_none() {
+            return Err(SessionError::SessionAlreadyFinished);
+        }
 
         Ok(())
     }

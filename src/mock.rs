@@ -3,7 +3,7 @@ use std::time::Duration;
 use rand::{Rng, SeedableRng, rngs::SmallRng};
 use uuid::Uuid;
 
-use crate::session_manager::{SessionError, SessionManager};
+use crate::session_manager::{SessionError, SessionManager, StageKind};
 
 #[derive(Debug, Clone)]
 struct Mock {
@@ -22,10 +22,14 @@ impl Mock {
 }
 
 /// Work-related errors
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, thiserror::Error, Clone, Copy)]
 pub enum WorkError {
     #[error(transparent)]
     SessionError(#[from] SessionError),
+    #[error("Previous stage is still running")]
+    PreviousStageRunning,
+    #[error("No work to process")]
+    NoWorkToProcess,
 }
 
 #[derive(Debug, Clone)]
@@ -55,13 +59,33 @@ impl Worker {
 
     pub(crate) async fn work(&mut self, session_id: &Uuid) -> Result<(), WorkError> {
         // We don't need to check for current stage here since the type system enforces it to be as we defined it
-        let _session = self
+        let session = self
             .sessions
             .get(session_id)
             .await
             .ok_or(SessionError::SessionNotFound)?;
-        self.mock.simulate_work().await;
-        self.sessions.advance(session_id).await?;
+        match session.kind() {
+            StageKind::Waiting => Err(WorkError::PreviousStageRunning),
+            StageKind::Finished => Err(WorkError::NoWorkToProcess),
+            StageKind::Processing => {
+                self.mock.simulate_work().await;
+                self.sessions.advance(session_id).await?;
+                Ok(())
+            }
+        }
+    }
+
+    pub(crate) async fn work_liveness(&self, session_id: &Uuid) -> Result<(), WorkError> {
+        if let Err(err) = self.sessions.advance_liveliness(session_id).await {
+            return Err(err)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn work_scan(&self, session_id: &Uuid) -> Result<(), WorkError> {
+        if let Err(err) = self.sessions.advance_scan(session_id).await {
+            return Err(err)?;
+        }
         Ok(())
     }
 }
