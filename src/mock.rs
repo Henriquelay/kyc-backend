@@ -24,14 +24,18 @@ impl Mock {
 /// Work-related errors
 #[derive(Debug, thiserror::Error, Clone, Copy)]
 pub enum WorkError {
+    /// Error related to session management
     #[error(transparent)]
     SessionError(#[from] SessionError),
+    /// Error related to the previous stage being still running
     #[error("Previous stage is still running")]
     PreviousStageRunning,
+    /// Error related to no work being available for processing
     #[error("No work to process")]
     NoWorkToProcess,
 }
 
+/// Mock worker for simulating session processing
 #[derive(Debug, Clone)]
 pub struct Worker {
     mock: Mock,
@@ -45,6 +49,7 @@ impl Default for Worker {
 }
 
 impl Worker {
+    /// Creates a new worker instance
     #[must_use]
     pub fn new() -> Self {
         Self {

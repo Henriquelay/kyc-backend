@@ -42,6 +42,7 @@ where
 }
 
 #[derive(Debug, thiserror::Error)]
+#[allow(clippy::enum_variant_names)]
 pub(super) enum ValidationError {
     #[error("Name cannot be empty")]
     EmptyName,
@@ -86,7 +87,7 @@ async fn handler(
 ) -> Ack {
     let ack = Ack::from_session_id(doc_scan.session_id);
 
-    tokio::spawn(async move { worker.work(&doc_scan.session_id).await });
+    tokio::spawn(async move { worker.work_scan(&doc_scan.session_id).await });
 
     ack
 }
