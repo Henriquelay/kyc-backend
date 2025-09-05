@@ -73,7 +73,7 @@ impl Ack {
 impl IntoResponse for Ack {
     fn into_response(self) -> Response<Body> {
         let mut res = Json(self).into_response();
-        *res.status_mut() = StatusCode::CREATED;
+        *res.status_mut() = StatusCode::ACCEPTED;
         res
     }
 }
