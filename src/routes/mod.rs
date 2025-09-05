@@ -1,7 +1,5 @@
 //! All routes for the web server
 
-use std::time::Duration;
-
 use axum::{
     Json, Router,
     body::Body,
@@ -9,9 +7,11 @@ use axum::{
     response::IntoResponse,
 };
 use chrono::{DateTime, Utc};
-use rand::{Rng, SeedableRng, rngs::SmallRng};
 use serde::Serialize;
+use tower_http::trace::TraceLayer;
 use uuid::Uuid;
+
+use crate::mock::Worker;
 
 mod details;
 mod document_scan;
@@ -21,23 +21,19 @@ mod otp;
 mod phonenumber;
 mod result;
 
+/// Composed router with all routes
 pub fn router() -> axum::Router {
     Router::new()
         .merge(health::router())
+        .with_state(())
         .merge(phonenumber::router())
         .merge(otp::router())
         .merge(details::router())
         .merge(document_scan::router())
         .merge(liveness::router())
-        .with_state(Random::new())
+        .with_state(Worker::new())
+        .layer(TraceLayer::new_for_http())
 }
-
-/// As it is received, before any validation.
-struct Received;
-/// After it has been validated.
-struct Validated;
-/// The stage has finished processing.
-struct Finished;
 
 /// The typestate parameter pattern is used to differentiate between raw
 /// received requests and validated requests. We can guarantee we won't operate
@@ -45,25 +41,18 @@ struct Finished;
 /// This also this is flexible to edit validation logic, and keep compatibility
 /// with older versions of the validation engine.
 trait RequestState {}
+
+/// As it is received, before any validation.
+struct Received;
+/// After it has been validated.
+struct Validated;
+/// The stage has finished processing.
+struct Finished;
 impl RequestState for Received {}
 impl RequestState for Validated {}
+impl RequestState for Finished {}
 
-#[derive(Clone)]
-struct Random {
-    rng: SmallRng,
-}
-impl Random {
-    pub(crate) fn new() -> Self {
-        Self {
-            rng: SmallRng::from_rng(&mut rand::rng()),
-        }
-    }
-    pub(crate) async fn simulate_work(&mut self) {
-        let secs = self.rng.random_range(0..=(9 * 60));
-        tokio::time::sleep(Duration::from_secs(secs)).await;
-    }
-}
-
+/// Acknowledgment response
 #[derive(Debug, Serialize)]
 struct Ack {
     ack: bool,
@@ -72,15 +61,7 @@ struct Ack {
 }
 
 impl Ack {
-    pub(crate) fn new_session() -> Self {
-        Self {
-            ack: true,
-            session_id: Uuid::new_v4(),
-            received_at: Utc::now(),
-        }
-    }
-
-    pub(crate) fn from_session(session_id: Uuid) -> Self {
+    pub(crate) fn from_session_id(session_id: Uuid) -> Self {
         Self {
             ack: true,
             session_id,

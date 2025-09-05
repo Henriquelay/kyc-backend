@@ -4,15 +4,20 @@ use axum::{Json, Router, extract::State, routing::post};
 use serde::Deserialize;
 use uuid::Uuid;
 
-use crate::routes::{Ack, Random, Received, RequestState, Validated};
+use crate::{
+    mock::Worker,
+    routes::{Ack, Received, RequestState, Validated},
+};
 
 #[derive(Deserialize)]
 pub(super) struct LivenessCheck<S>
 where
     S: RequestState,
 {
-    /// The session ID (optional for liveness check)
-    pub session_id: Option<Uuid>,
+    /// The session ID
+    ///
+    /// I assume it is required that the KYC process was initiated (phone) but as in the requirements doc, does not require any specific stage order
+    pub session_id: Uuid,
     /// Confirmation that liveness check was completed
     pub confirmation: bool,
     /// Metadata state of the request
@@ -54,18 +59,16 @@ impl LivenessCheck<Received> {
 
 #[axum::debug_handler]
 async fn handler(
-    State(mut rng): State<Random>,
+    State(mut worker): State<Worker>,
     Json(liveness): Json<LivenessCheck<Received>>,
 ) -> Json<Ack> {
-    let ack = match liveness.session_id {
-        Some(session_id) => Ack::from_session(session_id),
-        None => Ack::new_session(),
-    };
-    tokio::spawn(async move { rng.simulate_work().await });
+    let ack = Ack::from_session_id(liveness.session_id);
+
+    tokio::spawn(async move { worker.work(&liveness.session_id).await });
 
     Json(ack)
 }
 
-pub(super) fn router() -> Router<Random> {
+pub(super) fn router() -> Router<Worker> {
     Router::new().route("/liveness-check", post(handler))
 }

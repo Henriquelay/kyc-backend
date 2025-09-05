@@ -2,8 +2,6 @@ use axum::{Json, Router, routing::get};
 use chrono::Utc;
 use serde_json::json;
 
-use crate::routes::Random;
-
 async fn handler() -> Json<serde_json::Value> {
     Json(json!({
         "status": "healthy",
@@ -12,6 +10,6 @@ async fn handler() -> Json<serde_json::Value> {
     }))
 }
 
-pub(super) fn router() -> Router<Random> {
+pub(super) fn router() -> Router<()> {
     Router::new().route("/health", get(handler))
 }

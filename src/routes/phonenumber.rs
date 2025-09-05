@@ -3,7 +3,10 @@ use std::marker::PhantomData;
 use axum::{Json, Router, extract::State, routing::post};
 use serde::Deserialize;
 
-use crate::routes::{Ack, Random, Received, RequestState, Validated};
+use crate::{
+    mock::Worker,
+    routes::{Ack, Received, RequestState, Validated},
+};
 
 #[derive(Deserialize)]
 pub(super) struct PhoneNumber<S>
@@ -50,14 +53,19 @@ impl PhoneNumber<Received> {
 }
 
 #[axum::debug_handler]
-async fn handler(State(mut rng): State<Random>, Json(phone): Json<PhoneNumber<Received>>) -> Ack {
-    let ack = Ack::new_session();
+async fn handler(
+    State(mut worker): State<Worker>,
+    Json(phone): Json<PhoneNumber<Received>>,
+) -> Ack {
+    let session_id = worker.new_session().await;
 
-    tokio::spawn(async move { rng.simulate_work().await });
+    let ack = Ack::from_session_id(session_id);
+
+    tokio::spawn(async move { worker.work(&session_id).await });
 
     ack
 }
 
-pub(super) fn router() -> Router<Random> {
+pub(super) fn router() -> Router<Worker> {
     Router::new().route("/phonenumber", post(handler))
 }

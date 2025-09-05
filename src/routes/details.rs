@@ -5,7 +5,10 @@ use chrono::NaiveDate;
 use serde::Deserialize;
 use uuid::Uuid;
 
-use crate::routes::{Ack, Random, Received, RequestState, Validated};
+use crate::{
+    mock::Worker,
+    routes::{Ack, Received, RequestState, Validated},
+};
 
 #[derive(Deserialize)]
 pub(super) struct Details<S>
@@ -65,16 +68,16 @@ impl Details<Received> {
 
 #[axum::debug_handler]
 async fn handler(
-    State(mut rng): State<Random>,
+    State(mut worker): State<Worker>,
     Json(details): Json<Details<Received>>,
 ) -> Json<Ack> {
-    let ack = Ack::from_session(details.session_id);
+    let ack = Ack::from_session_id(details.session_id);
 
-    tokio::spawn(async move { rng.simulate_work().await });
+    tokio::spawn(async move { worker.work(&details.session_id).await });
 
     Json(ack)
 }
 
-pub(super) fn router() -> Router<Random> {
+pub(super) fn router() -> Router<Worker> {
     Router::new().route("/details", post(handler))
 }

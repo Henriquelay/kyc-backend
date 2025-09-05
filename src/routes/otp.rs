@@ -4,7 +4,10 @@ use axum::{Json, Router, extract::State, routing::post};
 use serde::Deserialize;
 use uuid::Uuid;
 
-use crate::routes::{Ack, Random, Received, RequestState, Validated};
+use crate::{
+    mock::Worker,
+    routes::{Ack, Received, RequestState, Validated},
+};
 
 #[derive(Deserialize)]
 pub(super) struct Otp<S>
@@ -61,14 +64,14 @@ impl Otp<Received> {
 }
 
 #[axum::debug_handler]
-async fn handler(State(mut rng): State<Random>, Json(otp): Json<Otp<Received>>) -> Ack {
-    let ack = Ack::from_session(otp.session_id);
+async fn handler(State(mut worker): State<Worker>, Json(otp): Json<Otp<Received>>) -> Ack {
+    let ack = Ack::from_session_id(otp.session_id);
 
-    tokio::spawn(async move { rng.simulate_work().await });
+    tokio::spawn(async move { worker.work(&ack.session_id).await });
 
     ack
 }
 
-pub(super) fn router() -> Router<Random> {
+pub(super) fn router() -> Router<Worker> {
     Router::new().route("/otp", post(handler))
 }

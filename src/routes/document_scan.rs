@@ -4,7 +4,10 @@ use axum::{Json, Router, extract::State, routing::post};
 use serde::Deserialize;
 use uuid::Uuid;
 
-use crate::routes::{Ack, Random, Received, RequestState, Validated};
+use crate::{
+    mock::Worker,
+    routes::{Ack, Received, RequestState, Validated},
+};
 
 #[derive(Deserialize)]
 pub(super) struct DocumentScan<S>
@@ -78,16 +81,16 @@ impl DocumentScan<Received> {
 
 #[axum::debug_handler]
 async fn handler(
-    State(mut rng): State<Random>,
+    State(mut worker): State<Worker>,
     Json(doc_scan): Json<DocumentScan<Received>>,
 ) -> Ack {
-    let ack = Ack::from_session(doc_scan.session_id);
+    let ack = Ack::from_session_id(doc_scan.session_id);
 
-    tokio::spawn(async move { rng.simulate_work().await });
+    tokio::spawn(async move { worker.work(&doc_scan.session_id).await });
 
     ack
 }
 
-pub(super) fn router() -> Router<Random> {
+pub(super) fn router() -> Router<Worker> {
     Router::new().route("/document-scan", post(handler))
 }
