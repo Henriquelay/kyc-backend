@@ -27,6 +27,9 @@ tracing = "0.1.41"
 tracing-subscriber = { version = "0.3.20", features = ["env-filter"] }
 uuid = { version = "1.18.1", features = ["serde", "v4"] }
 
+[dev-dependencies]
+tower = { version = "0.5.2", features = ["util"] }
+
 [lints.rust]
 unreachable_pub = "warn"
 missing_docs = "warn"
