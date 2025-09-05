@@ -1,6 +1,10 @@
 use std::marker::PhantomData;
 
-use axum::{Json, Router, extract::State, routing::post};
+use axum::{
+    Json, Router,
+    extract::{Path, State},
+    routing::post,
+};
 use serde::Deserialize;
 use uuid::Uuid;
 
@@ -14,8 +18,6 @@ pub(super) struct Otp<S>
 where
     S: RequestState,
 {
-    /// The session ID from the phone verification
-    pub session_id: Uuid,
     /// The 6-digit OTP code
     pub code: String,
     /// Metadata state of the request
@@ -29,7 +31,6 @@ where
 {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Otp")
-            .field("session_id", &self.session_id)
             .field("code", &"[redacted]")
             .field("state", &self.state)
             .finish()
@@ -57,7 +58,6 @@ impl Otp<Received> {
         }
 
         Ok(Otp {
-            session_id: self.session_id,
             code,
             state: PhantomData,
         })
@@ -65,8 +65,12 @@ impl Otp<Received> {
 }
 
 #[axum::debug_handler]
-async fn handler(State(mut worker): State<Worker>, Json(otp): Json<Otp<Received>>) -> Ack {
-    let ack = Ack::from_session_id(otp.session_id);
+async fn handler(
+    State(mut worker): State<Worker>,
+    Path(session_id): Path<Uuid>,
+    Json(otp): Json<Otp<Received>>,
+) -> Ack {
+    let ack = Ack::from_session_id(session_id);
 
     tokio::spawn(async move { worker.work(&ack.session_id).await });
 
@@ -81,9 +85,9 @@ pub(super) fn router() -> Router<Worker> {
 mod tests {
     use super::*;
     use axum::{
+        Router,
         body::Body,
         http::{Method, Request, StatusCode},
-        Router,
     };
     use serde_json::json;
     use std::collections::HashSet;
@@ -98,7 +102,7 @@ mod tests {
     fn create_test_app() -> Router {
         let worker = create_test_worker();
         Router::new()
-            .route("/otp", post(handler))
+            .route("/otp/{session_id}", post(handler))
             .with_state(worker)
     }
 
@@ -119,23 +123,18 @@ mod tests {
 
     #[test]
     fn test_otp_valid_validation() {
-        let session_id = test_uuid();
         let otp = Otp::<Received> {
-            session_id,
             code: "123456".to_string(),
             state: PhantomData,
         };
 
         let validated = otp.validate().unwrap();
         assert_eq!(validated.code, "123456");
-        assert_eq!(validated.session_id, session_id);
     }
 
     #[test]
     fn test_otp_trimming() {
-        let session_id = test_uuid();
         let otp = Otp::<Received> {
-            session_id,
             code: "  123456  ".to_string(),
             state: PhantomData,
         };
@@ -146,9 +145,7 @@ mod tests {
 
     #[test]
     fn test_otp_invalid_length_too_short() {
-        let session_id = test_uuid();
         let otp = Otp::<Received> {
-            session_id,
             code: "12345".to_string(),
             state: PhantomData,
         };
@@ -163,9 +160,7 @@ mod tests {
 
     #[test]
     fn test_otp_invalid_length_too_long() {
-        let session_id = test_uuid();
         let otp = Otp::<Received> {
-            session_id,
             code: "1234567".to_string(),
             state: PhantomData,
         };
@@ -180,9 +175,7 @@ mod tests {
 
     #[test]
     fn test_otp_invalid_characters() {
-        let session_id = test_uuid();
         let otp = Otp::<Received> {
-            session_id,
             code: "12a456".to_string(),
             state: PhantomData,
         };
@@ -197,9 +190,7 @@ mod tests {
 
     #[test]
     fn test_otp_empty_validation() {
-        let session_id = test_uuid();
         let otp = Otp::<Received> {
-            session_id,
             code: String::new(),
             state: PhantomData,
         };
@@ -214,9 +205,7 @@ mod tests {
 
     #[test]
     fn test_otp_whitespace_only_validation() {
-        let session_id = test_uuid();
         let otp = Otp::<Received> {
-            session_id,
             code: "   ".to_string(),
             state: PhantomData,
         };
@@ -231,9 +220,7 @@ mod tests {
 
     #[test]
     fn test_otp_with_special_characters() {
-        let session_id = test_uuid();
         let otp = Otp::<Received> {
-            session_id,
             code: "123-45".to_string(),
             state: PhantomData,
         };
@@ -248,9 +235,7 @@ mod tests {
 
     #[test]
     fn test_otp_with_spaces() {
-        let session_id = test_uuid();
         let otp = Otp::<Received> {
-            session_id,
             code: "12 34 56".to_string(),
             state: PhantomData,
         };
@@ -261,9 +246,7 @@ mod tests {
 
     #[test]
     fn test_otp_all_zeros() {
-        let session_id = test_uuid();
         let otp = Otp::<Received> {
-            session_id,
             code: "000000".to_string(),
             state: PhantomData,
         };
@@ -274,9 +257,7 @@ mod tests {
 
     #[test]
     fn test_otp_debug_redacts_pii() {
-        let session_id = test_uuid();
         let otp = Otp::<Received> {
-            session_id,
             code: "123456".to_string(),
             state: PhantomData,
         };
@@ -284,14 +265,11 @@ mod tests {
         let debug_output = format!("{otp:?}");
         assert!(debug_output.contains("[redacted]"));
         assert!(!debug_output.contains("123456"));
-        assert!(debug_output.contains(&session_id.to_string()));
     }
 
     #[test]
     fn test_otp_validation_immutability() {
-        let session_id = test_uuid();
         let otp = Otp::<Received> {
-            session_id,
             code: "123456".to_string(),
             state: PhantomData,
         };
@@ -329,9 +307,8 @@ mod tests {
 
         let request = create_json_request(
             Method::POST,
-            "/otp",
+            &format!("/otp/{session_id}"),
             json!({
-                "session_id": session_id,
                 "code": "123456"
             }),
         );
@@ -355,13 +332,14 @@ mod tests {
     #[tokio::test]
     async fn test_otp_handler_missing_fields() {
         let app = create_test_app();
+        let session_id = test_uuid();
 
         let request = create_json_request(
             Method::POST,
-            "/otp",
+            &format!("/otp/{session_id}"),
             json!({
-                "code": "123456"
-            })
+                // Missing "code" field
+            }),
         );
 
         let response = app.oneshot(request).await.unwrap();
@@ -380,10 +358,11 @@ mod tests {
     #[tokio::test]
     async fn test_otp_handler_invalid_json() {
         let app = create_test_app();
+        let session_id = test_uuid();
 
         let request = Request::builder()
             .method(Method::POST)
-            .uri("/otp")
+            .uri(format!("/otp/{session_id}"))
             .header("content-type", "application/json")
             .body(Body::from("invalid json"))
             .unwrap();
@@ -400,9 +379,8 @@ mod tests {
 
         let request = create_json_request(
             Method::GET,
-            "/otp",
+            &format!("/otp/{session_id}"),
             json!({
-                "session_id": session_id,
                 "code": "123456"
             }),
         );
@@ -415,13 +393,11 @@ mod tests {
     #[tokio::test]
     async fn test_otp_handler_wrong_path() {
         let app = create_test_app();
-        let session_id = test_uuid();
 
         let request = create_json_request(
             Method::POST,
             "/wrong-path",
             json!({
-                "session_id": session_id,
                 "code": "123456"
             }),
         );
@@ -437,16 +413,15 @@ mod tests {
 
         let request = create_json_request(
             Method::POST,
-            "/otp",
+            "/otp/invalid-uuid",
             json!({
-                "session_id": "invalid-uuid",
                 "code": "123456"
             }),
         );
 
         let response = app.oneshot(request).await.unwrap();
 
-        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     }
 
     #[tokio::test]
@@ -456,9 +431,8 @@ mod tests {
 
         let request = create_json_request(
             Method::POST,
-            "/otp",
+            &format!("/otp/{session_id}"),
             json!({
-                "session_id": session_id,
                 "code": "123456"
             }),
         );
@@ -486,9 +460,8 @@ mod tests {
             tokio::spawn(async move {
                 let request = create_json_request(
                     Method::POST,
-                    "/otp",
+                    &format!("/otp/{session_id}"),
                     json!({
-                        "session_id": session_id,
                         "code": format!("12345{}", i)
                     }),
                 );

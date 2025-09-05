@@ -1,6 +1,10 @@
 use std::marker::PhantomData;
 
-use axum::{Json, Router, extract::State, routing::post};
+use axum::{
+    Json, Router,
+    extract::{Path, State},
+    routing::post,
+};
 use chrono::NaiveDate;
 use serde::Deserialize;
 use uuid::Uuid;
@@ -15,8 +19,6 @@ pub(super) struct Details<S>
 where
     S: RequestState,
 {
-    /// The session ID from the OTP verification
-    pub session_id: Uuid,
     /// Full legal name
     pub full_name: String,
     /// Date of birth
@@ -34,7 +36,6 @@ where
 {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Details")
-            .field("session_id", &self.session_id)
             .field("full_name", &"[redacted]")
             .field("day_of_birth", &"[redacted]")
             .field("ssn", &"[redacted]")
@@ -58,7 +59,6 @@ impl Details<Received> {
         }
 
         Ok(Details {
-            session_id: self.session_id,
             full_name: self.full_name,
             day_of_birth: self.day_of_birth,
             ssn: self.ssn,
@@ -70,26 +70,27 @@ impl Details<Received> {
 #[axum::debug_handler]
 async fn handler(
     State(mut worker): State<Worker>,
+    Path(session_id): Path<Uuid>,
     Json(details): Json<Details<Received>>,
 ) -> Json<Ack> {
-    let ack = Ack::from_session_id(details.session_id);
+    let ack = Ack::from_session_id(session_id);
 
-    tokio::spawn(async move { worker.work(&details.session_id).await });
+    tokio::spawn(async move { worker.work(&session_id).await });
 
     Json(ack)
 }
 
 pub(super) fn router() -> Router<Worker> {
-    Router::new().route("/details", post(handler))
+    Router::new().route("/details/{session_id}", post(handler))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use axum::{
+        Router,
         body::Body,
         http::{Method, Request, StatusCode},
-        Router,
     };
     use chrono::NaiveDate;
     use serde_json::json;
@@ -105,7 +106,7 @@ mod tests {
     fn create_test_app() -> Router {
         let worker = create_test_worker();
         Router::new()
-            .route("/details", post(handler))
+            .route("/details/{session_id}", post(handler))
             .with_state(worker)
     }
 
@@ -136,9 +137,7 @@ mod tests {
 
     #[test]
     fn test_details_valid_validation() {
-        let session_id = test_uuid();
         let details = Details::<Received> {
-            session_id,
             full_name: "John Doe".to_string(),
             day_of_birth: past_date(),
             ssn: "123-45-6789".to_string(),
@@ -149,14 +148,11 @@ mod tests {
         assert_eq!(validated.full_name, "John Doe");
         assert_eq!(validated.day_of_birth, past_date());
         assert_eq!(validated.ssn, "123-45-6789");
-        assert_eq!(validated.session_id, session_id);
     }
 
     #[test]
     fn test_details_future_date_validation() {
-        let session_id = test_uuid();
         let details = Details::<Received> {
-            session_id,
             full_name: "John Doe".to_string(),
             day_of_birth: future_date(),
             ssn: "123-45-6789".to_string(),
@@ -172,10 +168,8 @@ mod tests {
 
     #[test]
     fn test_details_today_date_validation() {
-        let session_id = test_uuid();
         let today = chrono::Local::now().date_naive();
         let details = Details::<Received> {
-            session_id,
             full_name: "John Doe".to_string(),
             day_of_birth: today,
             ssn: "123-45-6789".to_string(),
@@ -189,9 +183,7 @@ mod tests {
 
     #[test]
     fn test_details_debug_redacts_pii() {
-        let session_id = test_uuid();
         let details = Details::<Received> {
-            session_id,
             full_name: "John Doe".to_string(),
             day_of_birth: past_date(),
             ssn: "123-45-6789".to_string(),
@@ -203,14 +195,11 @@ mod tests {
         assert!(!debug_output.contains("John Doe"));
         assert!(!debug_output.contains("123-45-6789"));
         assert!(!debug_output.contains("1990"));
-        assert!(debug_output.contains(&session_id.to_string()));
     }
 
     #[test]
     fn test_details_validation_immutability() {
-        let session_id = test_uuid();
         let details = Details::<Received> {
-            session_id,
             full_name: "John Doe".to_string(),
             day_of_birth: past_date(),
             ssn: "123-45-6789".to_string(),
@@ -225,9 +214,7 @@ mod tests {
 
     #[test]
     fn test_details_empty_fields() {
-        let session_id = test_uuid();
         let details = Details::<Received> {
-            session_id,
             full_name: String::new(),
             day_of_birth: past_date(),
             ssn: String::new(),
@@ -242,9 +229,7 @@ mod tests {
 
     #[test]
     fn test_details_unicode_characters() {
-        let session_id = test_uuid();
         let details = Details::<Received> {
-            session_id,
             full_name: "José María García-López".to_string(),
             day_of_birth: past_date(),
             ssn: "123-45-6789".to_string(),
@@ -275,9 +260,8 @@ mod tests {
 
         let request = create_json_request(
             Method::POST,
-            "/details",
+            &format!("/details/{session_id}"),
             json!({
-                "session_id": session_id,
                 "full_name": "John Doe",
                 "day_of_birth": "1990-01-15",
                 "ssn": "123-45-6789"
@@ -303,14 +287,15 @@ mod tests {
     #[tokio::test]
     async fn test_details_handler_missing_fields() {
         let app = create_test_app();
+        let session_id = test_uuid();
 
         let request = create_json_request(
             Method::POST,
-            "/details",
+            &format!("/details/{session_id}"),
             json!({
                 "full_name": "John Doe",
                 "day_of_birth": "1990-01-15"
-            })
+            }),
         );
 
         let response = app.oneshot(request).await.unwrap();
@@ -329,10 +314,11 @@ mod tests {
     #[tokio::test]
     async fn test_details_handler_invalid_json() {
         let app = create_test_app();
+        let session_id = test_uuid();
 
         let request = Request::builder()
             .method(Method::POST)
-            .uri("/details")
+            .uri(format!("/details/{session_id}"))
             .header("content-type", "application/json")
             .body(Body::from("invalid json"))
             .unwrap();
@@ -349,9 +335,8 @@ mod tests {
 
         let request = create_json_request(
             Method::GET,
-            "/details",
+            &format!("/details/{session_id}"),
             json!({
-                "session_id": session_id,
                 "full_name": "John Doe",
                 "day_of_birth": "1990-01-15",
                 "ssn": "123-45-6789"
@@ -366,13 +351,11 @@ mod tests {
     #[tokio::test]
     async fn test_details_handler_wrong_path() {
         let app = create_test_app();
-        let session_id = test_uuid();
 
         let request = create_json_request(
             Method::POST,
             "/wrong-path",
             json!({
-                "session_id": session_id,
                 "full_name": "John Doe",
                 "day_of_birth": "1990-01-15",
                 "ssn": "123-45-6789"
@@ -390,9 +373,8 @@ mod tests {
 
         let request = create_json_request(
             Method::POST,
-            "/details",
+            "/details/invalid-uuid",
             json!({
-                "session_id": "invalid-uuid",
                 "full_name": "John Doe",
                 "day_of_birth": "1990-01-15",
                 "ssn": "123-45-6789"
@@ -401,7 +383,7 @@ mod tests {
 
         let response = app.oneshot(request).await.unwrap();
 
-        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     }
 
     #[tokio::test]
@@ -411,9 +393,8 @@ mod tests {
 
         let request = create_json_request(
             Method::POST,
-            "/details",
+            &format!("/details/{session_id}"),
             json!({
-                "session_id": session_id,
                 "full_name": "John Doe",
                 "day_of_birth": "invalid-date",
                 "ssn": "123-45-6789"
@@ -432,9 +413,8 @@ mod tests {
 
         let request = create_json_request(
             Method::POST,
-            "/details",
+            &format!("/details/{session_id}"),
             json!({
-                "session_id": session_id,
                 "full_name": "John Doe",
                 "day_of_birth": "1990-01-15",
                 "ssn": "123-45-6789"
@@ -464,9 +444,8 @@ mod tests {
             tokio::spawn(async move {
                 let request = create_json_request(
                     Method::POST,
-                    "/details",
+                    &format!("/details/{session_id}"),
                     json!({
-                        "session_id": session_id,
                         "full_name": format!("John Doe {}", i),
                         "day_of_birth": "1990-01-15",
                         "ssn": format!("123-45-678{}", i)

@@ -24,14 +24,19 @@ mod result;
 /// Composed router with all routes
 pub fn router() -> axum::Router {
     Router::new()
-        .merge(health::router())
-        .with_state(())
-        .merge(phonenumber::router())
-        .merge(otp::router())
-        .merge(details::router())
-        .merge(document_scan::router())
-        .merge(liveness::router())
-        .with_state(Worker::new())
+        .nest(
+            "/session",
+            phonenumber::router()
+                .merge(health::router().with_state(()))
+                .nest(
+                    "/{id}",
+                    otp::router()
+                        .merge(details::router())
+                        .merge(document_scan::router())
+                        .merge(liveness::router()),
+                )
+                .with_state(Worker::new()),
+        )
         .layer(TraceLayer::new_for_http())
 }
 

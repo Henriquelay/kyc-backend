@@ -42,7 +42,10 @@ impl PhoneNumber<Received> {
     fn validate(mut self) -> Result<PhoneNumber<Validated>, ValidationError> {
         self.number = self.number.trim().to_string();
         // Basic validation: check if the number starts with '+' and is followed by at least one digit
-        if self.number.starts_with('+') && self.number.len() > 1 && self.number[1..].chars().all(|c| c.is_ascii_digit()) {
+        if self.number.starts_with('+')
+            && self.number.len() > 1
+            && self.number[1..].chars().all(|c| c.is_ascii_digit())
+        {
             Ok(PhoneNumber {
                 number: self.number,
                 state: PhantomData,
@@ -68,16 +71,16 @@ async fn handler(
 }
 
 pub(super) fn router() -> Router<Worker> {
-    Router::new().route("/phonenumber", post(handler))
+    Router::new().route("/new", post(handler))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use axum::{
+        Router,
         body::Body,
         http::{Method, Request, StatusCode},
-        Router,
     };
     use serde_json::json;
     use std::collections::HashSet;
@@ -159,7 +162,7 @@ mod tests {
     #[test]
     fn test_phonenumber_empty_validation() {
         let phone = PhoneNumber::<Received> {
-            number: "".to_string(),
+            number: String::new(),
             state: PhantomData,
         };
 
@@ -238,7 +241,7 @@ mod tests {
             state: PhantomData,
         };
 
-        let debug_output = format!("{:?}", phone);
+        let debug_output = format!("{phone:?}");
         assert!(debug_output.contains("[redacted]"));
         assert!(!debug_output.contains("1234567890"));
     }
@@ -259,13 +262,13 @@ mod tests {
     #[test]
     fn test_validation_error_display() {
         let error = ValidationError::InvalidCountryCode("invalid".to_string());
-        assert_eq!(format!("{}", error), "Invalid country code: invalid");
+        assert_eq!(format!("{error}"), "Invalid country code: invalid");
     }
 
     #[test]
     fn test_validation_error_debug() {
         let error = ValidationError::InvalidCountryCode("invalid".to_string());
-        let debug_output = format!("{:?}", error);
+        let debug_output = format!("{error:?}");
         assert!(debug_output.contains("InvalidCountryCode"));
         assert!(debug_output.contains("invalid"));
     }

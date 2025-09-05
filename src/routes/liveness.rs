@@ -1,6 +1,10 @@
 use std::marker::PhantomData;
 
-use axum::{Json, Router, extract::State, routing::post};
+use axum::{
+    Json, Router,
+    extract::{Path, State},
+    routing::post,
+};
 use serde::Deserialize;
 use uuid::Uuid;
 
@@ -14,10 +18,6 @@ pub(super) struct LivenessCheck<S>
 where
     S: RequestState,
 {
-    /// The session ID
-    ///
-    /// I assume it is required that the KYC process was initiated (phone) but as in the requirements doc, does not require any specific stage order
-    pub session_id: Uuid,
     /// Confirmation that liveness check was completed
     pub confirmation: bool,
     /// Metadata state of the request
@@ -31,7 +31,6 @@ where
 {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("LivenessCheck")
-            .field("session_id", &self.session_id)
             .field("confirmation", &self.confirmation)
             .field("state", &self.state)
             .finish()
@@ -51,7 +50,6 @@ impl LivenessCheck<Received> {
         }
 
         Ok(LivenessCheck {
-            session_id: self.session_id,
             confirmation: self.confirmation,
             state: PhantomData,
         })
@@ -61,26 +59,27 @@ impl LivenessCheck<Received> {
 #[axum::debug_handler]
 async fn handler(
     State(mut worker): State<Worker>,
+    Path(session_id): Path<Uuid>,
     Json(liveness): Json<LivenessCheck<Received>>,
 ) -> Json<Ack> {
-    let ack = Ack::from_session_id(liveness.session_id);
+    let ack = Ack::from_session_id(session_id);
 
-    tokio::spawn(async move { worker.work_liveness(&liveness.session_id).await });
+    tokio::spawn(async move { worker.work_liveness(&session_id).await });
 
     Json(ack)
 }
 
 pub(super) fn router() -> Router<Worker> {
-    Router::new().route("/liveness-check", post(handler))
+    Router::new().route("/liveness-check/{session_id}", post(handler))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use axum::{
+        Router,
         body::Body,
         http::{Method, Request, StatusCode},
-        Router,
     };
     use serde_json::json;
     use std::collections::HashSet;
@@ -95,7 +94,7 @@ mod tests {
     fn create_test_app() -> Router {
         let worker = create_test_worker();
         Router::new()
-            .route("/liveness-check", post(handler))
+            .route("/liveness-check/{session_id}", post(handler))
             .with_state(worker)
     }
 
@@ -116,23 +115,18 @@ mod tests {
 
     #[test]
     fn test_liveness_valid_validation() {
-        let session_id = test_uuid();
         let liveness = LivenessCheck::<Received> {
-            session_id,
             confirmation: true,
             state: PhantomData,
         };
 
         let validated = liveness.validate().unwrap();
-        assert_eq!(validated.confirmation, true);
-        assert_eq!(validated.session_id, session_id);
+        assert!(validated.confirmation);
     }
 
     #[test]
     fn test_liveness_invalid_validation() {
-        let session_id = test_uuid();
         let liveness = LivenessCheck::<Received> {
-            session_id,
             confirmation: false,
             state: PhantomData,
         };
@@ -146,24 +140,19 @@ mod tests {
 
     #[test]
     fn test_liveness_debug_formatting() {
-        let session_id = test_uuid();
         let liveness = LivenessCheck::<Received> {
-            session_id,
             confirmation: true,
             state: PhantomData,
         };
 
         let debug_output = format!("{liveness:?}");
         assert!(debug_output.contains("LivenessCheck"));
-        assert!(debug_output.contains(&session_id.to_string()));
         assert!(debug_output.contains("true"));
     }
 
     #[test]
     fn test_liveness_validation_immutability() {
-        let session_id = test_uuid();
         let liveness = LivenessCheck::<Received> {
-            session_id,
             confirmation: true,
             state: PhantomData,
         };
@@ -171,7 +160,7 @@ mod tests {
         let original_confirmation = liveness.confirmation;
         let _validated = liveness.validate().unwrap();
         // Original liveness is consumed, this test ensures the validation doesn't modify unexpected state
-        assert_eq!(original_confirmation, true);
+        assert!(original_confirmation);
     }
 
     #[test]
@@ -194,9 +183,8 @@ mod tests {
 
         let request = create_json_request(
             Method::POST,
-            "/liveness-check",
+            &format!("/liveness-check/{session_id}"),
             json!({
-                "session_id": session_id,
                 "confirmation": true
             }),
         );
@@ -220,13 +208,14 @@ mod tests {
     #[tokio::test]
     async fn test_liveness_handler_missing_fields() {
         let app = create_test_app();
+        let session_id = test_uuid();
 
         let request = create_json_request(
             Method::POST,
-            "/liveness-check",
+            &format!("/liveness-check/{session_id}"),
             json!({
-                "confirmation": true
-            })
+                // Missing confirmation field
+            }),
         );
 
         let response = app.oneshot(request).await.unwrap();
@@ -245,10 +234,11 @@ mod tests {
     #[tokio::test]
     async fn test_liveness_handler_invalid_json() {
         let app = create_test_app();
+        let session_id = test_uuid();
 
         let request = Request::builder()
             .method(Method::POST)
-            .uri("/liveness-check")
+            .uri(format!("/liveness-check/{session_id}"))
             .header("content-type", "application/json")
             .body(Body::from("invalid json"))
             .unwrap();
@@ -265,9 +255,8 @@ mod tests {
 
         let request = create_json_request(
             Method::GET,
-            "/liveness-check",
+            &format!("/liveness-check/{session_id}"),
             json!({
-                "session_id": session_id,
                 "confirmation": true
             }),
         );
@@ -280,13 +269,11 @@ mod tests {
     #[tokio::test]
     async fn test_liveness_handler_wrong_path() {
         let app = create_test_app();
-        let session_id = test_uuid();
 
         let request = create_json_request(
             Method::POST,
             "/wrong-path",
             json!({
-                "session_id": session_id,
                 "confirmation": true
             }),
         );
@@ -302,16 +289,15 @@ mod tests {
 
         let request = create_json_request(
             Method::POST,
-            "/liveness-check",
+            "/liveness-check/invalid-uuid",
             json!({
-                "session_id": "invalid-uuid",
                 "confirmation": true
             }),
         );
 
         let response = app.oneshot(request).await.unwrap();
 
-        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     }
 
     #[tokio::test]
@@ -321,9 +307,8 @@ mod tests {
 
         let request = create_json_request(
             Method::POST,
-            "/liveness-check",
+            &format!("/liveness-check/{session_id}"),
             json!({
-                "session_id": session_id,
                 "confirmation": false
             }),
         );
@@ -350,9 +335,8 @@ mod tests {
 
         let request = create_json_request(
             Method::POST,
-            "/liveness-check",
+            &format!("/liveness-check/{session_id}"),
             json!({
-                "session_id": session_id,
                 "confirmation": true
             }),
         );
@@ -380,9 +364,8 @@ mod tests {
             tokio::spawn(async move {
                 let request = create_json_request(
                     Method::POST,
-                    "/liveness-check",
+                    &format!("/liveness-check/{session_id}"),
                     json!({
-                        "session_id": session_id,
                         "confirmation": true
                     }),
                 );
