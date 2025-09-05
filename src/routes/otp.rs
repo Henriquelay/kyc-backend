@@ -7,7 +7,7 @@ use uuid::Uuid;
 use crate::routes::{Ack, Random, Received, RequestState, Validated};
 
 #[derive(Deserialize)]
-pub struct Otp<S>
+pub(super) struct Otp<S>
 where
     S: RequestState,
 {
@@ -33,7 +33,7 @@ where
 }
 
 #[derive(Debug, thiserror::Error)]
-pub enum ValidationError {
+pub(super) enum ValidationError {
     #[error("OTP code must be exactly 6 digits")]
     InvalidLength,
     #[error("OTP code must contain only digits")]
@@ -43,15 +43,15 @@ pub enum ValidationError {
 impl Otp<Received> {
     fn validate(self) -> Result<Otp<Validated>, ValidationError> {
         let code = self.code.trim().to_owned();
-        
+
         if code.len() != 6 {
             return Err(ValidationError::InvalidLength);
         }
-        
+
         if !code.chars().all(|c| c.is_ascii_digit()) {
             return Err(ValidationError::InvalidCharacters);
         }
-        
+
         Ok(Otp {
             session_id: self.session_id,
             code,
@@ -61,14 +61,12 @@ impl Otp<Received> {
 }
 
 #[axum::debug_handler]
-async fn handler(
-    State(mut rng): State<Random>,
-    Json(otp): Json<Otp<Received>>,
-) -> Json<Ack> {
+async fn handler(State(mut rng): State<Random>, Json(otp): Json<Otp<Received>>) -> Ack {
     let ack = Ack::from_session(otp.session_id);
+
     tokio::spawn(async move { rng.simulate_work().await });
 
-    Json(ack)
+    ack
 }
 
 pub(super) fn router() -> Router<Random> {

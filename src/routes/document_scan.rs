@@ -7,12 +7,12 @@ use uuid::Uuid;
 use crate::routes::{Ack, Random, Received, RequestState, Validated};
 
 #[derive(Deserialize)]
-pub struct DocumentScan<S>
+pub(super) struct DocumentScan<S>
 where
     S: RequestState,
 {
     /// The session ID (optional for document scan)
-    pub session_id: Option<Uuid>,
+    pub session_id: Uuid,
     /// Name extracted from document
     pub name: String,
     /// Date of birth extracted from document
@@ -39,7 +39,7 @@ where
 }
 
 #[derive(Debug, thiserror::Error)]
-pub enum ValidationError {
+pub(super) enum ValidationError {
     #[error("Name cannot be empty")]
     EmptyName,
     #[error("Date of birth cannot be empty")]
@@ -53,19 +53,19 @@ impl DocumentScan<Received> {
         let name = self.name.trim().to_owned();
         let day_of_birth = self.day_of_birth.trim().to_owned();
         let address = self.address.trim().to_owned();
-        
+
         if name.is_empty() {
             return Err(ValidationError::EmptyName);
         }
-        
+
         if day_of_birth.is_empty() {
             return Err(ValidationError::EmptyDateOfBirth);
         }
-        
+
         if address.is_empty() {
             return Err(ValidationError::EmptyAddress);
         }
-        
+
         Ok(DocumentScan {
             session_id: self.session_id,
             name,
@@ -80,14 +80,12 @@ impl DocumentScan<Received> {
 async fn handler(
     State(mut rng): State<Random>,
     Json(doc_scan): Json<DocumentScan<Received>>,
-) -> Json<Ack> {
-    let ack = match doc_scan.session_id {
-        Some(session_id) => Ack::from_session(session_id),
-        None => Ack::new_session(),
-    };
+) -> Ack {
+    let ack = Ack::from_session(doc_scan.session_id);
+
     tokio::spawn(async move { rng.simulate_work().await });
 
-    Json(ack)
+    ack
 }
 
 pub(super) fn router() -> Router<Random> {

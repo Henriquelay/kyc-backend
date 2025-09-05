@@ -7,7 +7,8 @@ use crate::routes::Random;
 async fn handler() -> Json<serde_json::Value> {
     Json(json!({
         "status": "healthy",
-        "timestamp": Utc::now()
+        "timestamp": Utc::now(),
+        "version": env!("CARGO_PKG_VERSION")
     }))
 }
 

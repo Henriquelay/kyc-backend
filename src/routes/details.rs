@@ -8,7 +8,7 @@ use uuid::Uuid;
 use crate::routes::{Ack, Random, Received, RequestState, Validated};
 
 #[derive(Deserialize)]
-pub struct Details<S>
+pub(super) struct Details<S>
 where
     S: RequestState,
 {
@@ -40,7 +40,7 @@ where
 }
 
 #[derive(Debug, thiserror::Error)]
-pub enum ValidationError {
+pub(super) enum ValidationError {
     #[error("Date of birth must be in the past")]
     DateInFuture,
 }
@@ -52,7 +52,7 @@ impl Details<Received> {
         if self.day_of_birth > today {
             return Err(ValidationError::DateInFuture);
         }
-        
+
         Ok(Details {
             session_id: self.session_id,
             full_name: self.full_name,
@@ -69,6 +69,7 @@ async fn handler(
     Json(details): Json<Details<Received>>,
 ) -> Json<Ack> {
     let ack = Ack::from_session(details.session_id);
+
     tokio::spawn(async move { rng.simulate_work().await });
 
     Json(ack)

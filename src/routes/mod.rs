@@ -2,7 +2,12 @@
 
 use std::time::Duration;
 
-use axum::Router;
+use axum::{
+    Json, Router,
+    body::Body,
+    http::{Response, StatusCode},
+    response::IntoResponse,
+};
 use chrono::{DateTime, Utc};
 use rand::{Rng, SeedableRng, rngs::SmallRng};
 use serde::Serialize;
@@ -14,6 +19,7 @@ mod health;
 mod liveness;
 mod otp;
 mod phonenumber;
+mod result;
 
 pub fn router() -> axum::Router {
     Router::new()
@@ -26,18 +32,18 @@ pub fn router() -> axum::Router {
         .with_state(Random::new())
 }
 
-/// The type as it is received, before any validation.
+/// As it is received, before any validation.
 struct Received;
-/// The type after it has been validated.
+/// After it has been validated.
 struct Validated;
+/// The stage has finished processing.
+struct Finished;
 
 /// The typestate parameter pattern is used to differentiate between raw
-/// received requests and validated requests. It would be more type-strict
-/// to use different types altogether and have them parsed as the request is
-/// read, but we would have to add a lot of code to interface with other libs
-/// (i.e. interfacing with postgres). This also this makes it more flexible to
-/// edit validation logic, and keep compatibility with older versions of the
-/// validation engine.
+/// received requests and validated requests. We can guarantee we won't operate
+/// on non-validated data by specifying the typestate requirement as the type.
+/// This also this is flexible to edit validation logic, and keep compatibility
+/// with older versions of the validation engine.
 trait RequestState {}
 impl RequestState for Received {}
 impl RequestState for Validated {}
@@ -47,12 +53,12 @@ struct Random {
     rng: SmallRng,
 }
 impl Random {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             rng: SmallRng::from_rng(&mut rand::rng()),
         }
     }
-    pub async fn simulate_work(&mut self) {
+    pub(crate) async fn simulate_work(&mut self) {
         let secs = self.rng.random_range(0..=(9 * 60));
         tokio::time::sleep(Duration::from_secs(secs)).await;
     }
@@ -66,7 +72,7 @@ struct Ack {
 }
 
 impl Ack {
-    pub fn new_session() -> Self {
+    pub(crate) fn new_session() -> Self {
         Self {
             ack: true,
             session_id: Uuid::new_v4(),
@@ -74,11 +80,19 @@ impl Ack {
         }
     }
 
-    pub fn from_session(session_id: Uuid) -> Self {
+    pub(crate) fn from_session(session_id: Uuid) -> Self {
         Self {
             ack: true,
             session_id,
             received_at: Utc::now(),
         }
+    }
+}
+
+impl IntoResponse for Ack {
+    fn into_response(self) -> Response<Body> {
+        let mut res = Json(self).into_response();
+        *res.status_mut() = StatusCode::CREATED;
+        res
     }
 }

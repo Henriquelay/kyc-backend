@@ -6,7 +6,7 @@ use serde::Deserialize;
 use crate::routes::{Ack, Random, Received, RequestState, Validated};
 
 #[derive(Deserialize)]
-pub struct PhoneNumber<S>
+pub(super) struct PhoneNumber<S>
 where
     S: RequestState,
 {
@@ -29,7 +29,7 @@ where
 }
 
 #[derive(Debug, thiserror::Error)]
-pub enum ValidationError {
+pub(super) enum ValidationError {
     #[error("Invalid country code: {0}")]
     InvalidCountryCode(String),
 }
@@ -50,14 +50,12 @@ impl PhoneNumber<Received> {
 }
 
 #[axum::debug_handler]
-async fn handler(
-    State(mut rng): State<Random>,
-    Json(phone): Json<PhoneNumber<Received>>,
-) -> Json<Ack> {
+async fn handler(State(mut rng): State<Random>, Json(phone): Json<PhoneNumber<Received>>) -> Ack {
     let ack = Ack::new_session();
+
     tokio::spawn(async move { rng.simulate_work().await });
 
-    Json(ack)
+    ack
 }
 
 pub(super) fn router() -> Router<Random> {

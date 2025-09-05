@@ -7,7 +7,7 @@ use uuid::Uuid;
 use crate::routes::{Ack, Random, Received, RequestState, Validated};
 
 #[derive(Deserialize)]
-pub struct LivenessCheck<S>
+pub(super) struct LivenessCheck<S>
 where
     S: RequestState,
 {
@@ -33,7 +33,7 @@ where
 }
 
 #[derive(Debug, thiserror::Error)]
-pub enum ValidationError {
+pub(super) enum ValidationError {
     #[error("Liveness check must be confirmed")]
     NotConfirmed,
 }
@@ -43,7 +43,7 @@ impl LivenessCheck<Received> {
         if !self.confirmation {
             return Err(ValidationError::NotConfirmed);
         }
-        
+
         Ok(LivenessCheck {
             session_id: self.session_id,
             confirmation: self.confirmation,
