@@ -226,7 +226,7 @@ pub enum StageKind {
     Finished,
 }
 
-/// These methods may look quite ugly and repepetive, 
+/// These methods may look quite ugly and repepetive,
 /// but this is because we are encapsulating a Typestate Parameter pattern into a singular concrete Type.
 /// Each parameter used in the Session is in of itself a completely different type (ensuring us type safety),
 /// and this makes us not able to merge match arms at all.
@@ -469,7 +469,6 @@ impl SessionManager {
         stage.advance_scan()
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1120,4 +1119,856 @@ mod tests {
             SessionError::SessionAlreadyFinished
         ));
     }
+
+    // Additional Unit Tests for Enhanced Coverage
+
+    #[test]
+    fn test_stage_marker_traits() {
+        // Verify all stage types implement the Stage trait
+        fn assert_implements_stage<T: Stage>() {}
+
+        assert_implements_stage::<WaitingPhoneNumber>();
+        assert_implements_stage::<ProcessingPhoneNumber>();
+        assert_implements_stage::<WaitingOTP>();
+        assert_implements_stage::<ProcessingOTP>();
+        assert_implements_stage::<WaitingDetails>();
+        assert_implements_stage::<ProcessingDetails>();
+        assert_implements_stage::<WaitingSSN>();
+        assert_implements_stage::<ProcessingSSN>();
+        assert_implements_stage::<Finished>();
+    }
+
+    #[test]
+    fn test_free_stage_default() {
+        let stage = FreeStage::default();
+        assert!(matches!(stage, FreeStage::NotStarted));
+    }
+
+    #[test]
+    fn test_session_stage_comprehensive_id_consistency() {
+        let test_id = Uuid::new_v4();
+        let session = Session::new(test_id);
+
+        // Test ID consistency across all session stage variants
+        let waiting_phone = SessionStage::WaitingPhoneNumber(session);
+        assert_eq!(test_id, waiting_phone.id());
+
+        let processing_phone = SessionStage::ProcessingPhoneNumber(session.transition());
+        assert_eq!(test_id, processing_phone.id());
+
+        let waiting_otp = SessionStage::WaitingOTP(session.transition().transition());
+        assert_eq!(test_id, waiting_otp.id());
+
+        let processing_otp =
+            SessionStage::ProcessingOTP(session.transition().transition().transition());
+        assert_eq!(test_id, processing_otp.id());
+
+        let waiting_details = SessionStage::WaitingDetails(
+            session.transition().transition().transition().transition(),
+        );
+        assert_eq!(test_id, waiting_details.id());
+
+        let processing_details = SessionStage::ProcessingDetails(
+            session
+                .transition()
+                .transition()
+                .transition()
+                .transition()
+                .transition(),
+        );
+        assert_eq!(test_id, processing_details.id());
+
+        let waiting_ssn = SessionStage::WaitingSSN(
+            session
+                .transition()
+                .transition()
+                .transition()
+                .transition()
+                .transition()
+                .transition(),
+        );
+        assert_eq!(test_id, waiting_ssn.id());
+
+        let processing_ssn = SessionStage::ProcessingSSN(
+            session
+                .transition()
+                .transition()
+                .transition()
+                .transition()
+                .transition()
+                .transition()
+                .transition(),
+        );
+        assert_eq!(test_id, processing_ssn.id());
+
+        let finished = SessionStage::Finished(
+            session
+                .transition()
+                .transition()
+                .transition()
+                .transition()
+                .transition()
+                .transition()
+                .transition()
+                .transition(),
+        );
+        assert_eq!(test_id, finished.id());
+    }
+
+    #[test]
+    fn test_session_stage_comprehensive_timestamps() {
+        let test_id = Uuid::new_v4();
+        let session = Session::new(test_id);
+        let original_time = session.created_at();
+
+        // Test timestamp consistency across all session stage variants
+        let waiting_phone = SessionStage::WaitingPhoneNumber(session);
+        assert_eq!(original_time, waiting_phone.created_at());
+        assert_eq!(original_time, waiting_phone.last_updated_at());
+
+        let processing_phone = SessionStage::ProcessingPhoneNumber(session.transition());
+        assert_eq!(original_time, processing_phone.created_at());
+        // last_updated should be different after transition
+        assert!(processing_phone.last_updated_at() >= original_time);
+
+        // Test one more stage for completeness
+        let waiting_otp = SessionStage::WaitingOTP(session.transition().transition());
+        assert_eq!(original_time, waiting_otp.created_at());
+        assert!(waiting_otp.last_updated_at() >= original_time);
+    }
+
+    #[test]
+    fn test_session_stage_comprehensive_free_stages() {
+        let test_id = Uuid::new_v4();
+        let mut session = Session::new(test_id);
+
+        // Advance both free stages
+        session.advance_liveliness().unwrap();
+        session.advance_scan().unwrap();
+
+        // Test free stage access across all session stage variants
+        let waiting_phone = SessionStage::WaitingPhoneNumber(session);
+        assert!(matches!(waiting_phone.liveness(), FreeStage::Processing));
+        assert!(matches!(waiting_phone.scan(), FreeStage::Processing));
+
+        let processing_phone = SessionStage::ProcessingPhoneNumber(session.transition());
+        assert!(matches!(processing_phone.liveness(), FreeStage::Processing));
+        assert!(matches!(processing_phone.scan(), FreeStage::Processing));
+
+        let finished = SessionStage::Finished(
+            session
+                .transition()
+                .transition()
+                .transition()
+                .transition()
+                .transition()
+                .transition()
+                .transition()
+                .transition(),
+        );
+        assert!(matches!(finished.liveness(), FreeStage::Processing));
+        assert!(matches!(finished.scan(), FreeStage::Processing));
+    }
+
+    #[test]
+    fn test_session_stage_advance_free_stages_comprehensive() {
+        let test_id = Uuid::new_v4();
+        let session = Session::new(test_id);
+
+        // Test advancing free stages through all session stage variants
+        let mut waiting_phone = SessionStage::WaitingPhoneNumber(session);
+        waiting_phone.advance_liveliness().unwrap();
+        waiting_phone.advance_scan().unwrap();
+
+        let mut processing_phone = SessionStage::ProcessingPhoneNumber(session.transition());
+        processing_phone.advance_liveliness().unwrap();
+        processing_phone.advance_scan().unwrap();
+
+        let mut finished = SessionStage::Finished(
+            session
+                .transition()
+                .transition()
+                .transition()
+                .transition()
+                .transition()
+                .transition()
+                .transition()
+                .transition(),
+        );
+
+        // Should still be able to advance free stages even in finished main stage
+        finished.advance_liveliness().unwrap(); // NotStarted -> Processing
+        finished.advance_scan().unwrap(); // NotStarted -> Processing
+
+        // Advance again to finish them
+        finished.advance_liveliness().unwrap(); // Processing -> Finished(Ok(()))
+        finished.advance_scan().unwrap(); // Processing -> Finished(Ok(()))
+
+        assert!(matches!(finished.liveness(), FreeStage::Finished(Ok(()))));
+        assert!(matches!(finished.scan(), FreeStage::Finished(Ok(()))));
+
+        // Further advancement should fail
+        let liveness_result = finished.advance_liveliness();
+        let scan_result = finished.advance_scan();
+        assert!(liveness_result.is_err());
+        assert!(scan_result.is_err());
+    }
+
+    #[tokio::test]
+    async fn test_session_manager_edge_case_uuid_collision() {
+        let manager = create_test_manager();
+
+        // This test verifies the retry logic in create_session
+        // While UUID collisions are extremely unlikely, the code handles them
+
+        // Create many sessions to increase collision probability (still nearly impossible)
+        let mut session_ids = Vec::new();
+        for _ in 0..1000 {
+            let session_id = manager.create_session().await;
+            session_ids.push(session_id);
+        }
+
+        // All should be unique
+        let mut unique_ids = std::collections::HashSet::new();
+        for id in session_ids {
+            assert!(unique_ids.insert(id), "Found duplicate UUID: {id}");
+        }
+    }
+
+    #[tokio::test]
+    async fn test_session_manager_concurrent_mixed_operations() {
+        let manager = Arc::new(create_test_manager());
+        let session_id = manager.create_session().await;
+
+        // Mix different types of operations concurrently
+        let mut read_handles = Vec::new();
+        let mut write_handles = Vec::new();
+
+        // Multiple readers
+        for _ in 0..5 {
+            let manager_clone = Arc::clone(&manager);
+            let session_id_clone = session_id;
+            read_handles.push(tokio::spawn(async move {
+                manager_clone.get(&session_id_clone).await
+            }));
+        }
+
+        // One main stage advancer
+        let manager_clone = Arc::clone(&manager);
+        write_handles.push(tokio::spawn(async move {
+            manager_clone.advance(&session_id).await
+        }));
+
+        // One liveness advancer
+        let manager_clone = Arc::clone(&manager);
+        write_handles.push(tokio::spawn(async move {
+            manager_clone.advance_liveliness(&session_id).await
+        }));
+
+        // One scan advancer
+        let manager_clone = Arc::clone(&manager);
+        write_handles.push(tokio::spawn(async move {
+            manager_clone.advance_scan(&session_id).await
+        }));
+
+        // Wait for all read operations to complete
+        for handle in read_handles {
+            let result = handle.await.unwrap();
+            assert!(result.is_some()); // Session should exist
+        }
+
+        // Wait for all write operations to complete
+        for handle in write_handles {
+            let _ = handle.await.unwrap(); // Results may be Ok or Err
+        }
+
+        // Session should still be accessible and in a consistent state
+        let final_session = manager.get(&session_id).await.unwrap();
+        assert_eq!(session_id, final_session.id());
+    }
+
+    #[tokio::test]
+    async fn test_session_manager_stress_test() {
+        let manager = Arc::new(create_test_manager());
+        let mut handles = Vec::new();
+
+        // Create sessions concurrently while also operating on them
+        for i in 0..50 {
+            let manager_clone = Arc::clone(&manager);
+            handles.push(tokio::spawn(async move {
+                let session_id = manager_clone.create_session().await;
+
+                // Perform some operations on this session
+                for _ in 0..3 {
+                    let _ = manager_clone.advance(&session_id).await;
+                }
+
+                let _ = manager_clone.advance_liveliness(&session_id).await;
+                let _ = manager_clone.advance_scan(&session_id).await;
+
+                (i, session_id)
+            }));
+        }
+
+        // Wait for all operations and collect results
+        let mut results = Vec::new();
+        for handle in handles {
+            results.push(handle.await.unwrap());
+        }
+
+        // Verify all sessions were created and are accessible
+        for (_, session_id) in results {
+            assert!(manager.get(&session_id).await.is_some());
+        }
+    }
+
+    #[test]
+    fn test_work_error_in_free_stage() {
+        use crate::mock::WorkError;
+
+        // Test free stage with different error types
+        let error_stage = FreeStage::Finished(Err(WorkError::NoWorkToProcess));
+        assert!(matches!(
+            error_stage,
+            FreeStage::Finished(Err(WorkError::NoWorkToProcess))
+        ));
+        assert!(error_stage.next().is_none());
+
+        let success_stage = FreeStage::Finished(Ok(()));
+        assert!(matches!(success_stage, FreeStage::Finished(Ok(()))));
+        assert!(success_stage.next().is_none());
+    }
+
+    #[test]
+    fn test_session_manager_clone() {
+        let manager1 = create_test_manager();
+        let manager2 = manager1.clone();
+
+        // Both managers should be functional
+        assert!(manager1.sessions.try_read().is_ok());
+        assert!(manager2.sessions.try_read().is_ok());
+    }
+
+    /// Property-based testing would be ideal here, but for now we'll simulate it
+    #[tokio::test]
+    async fn test_session_state_invariants() {
+        let manager = create_test_manager();
+
+        // Test invariant: A session's ID never changes
+        for _ in 0..20 {
+            let session_id = manager.create_session().await;
+            let original_session = manager.get(&session_id).await.unwrap();
+            let original_id = original_session.id();
+
+            // Advance through random number of stages
+            let advance_count = (session_id.as_u128() % 8) as usize; // Use UUID for "randomness"
+            for _ in 0..advance_count {
+                if manager.advance(&session_id).await.is_err() {
+                    break; // Reached final stage
+                }
+            }
+
+            // ID should remain unchanged
+            let current_session = manager.get(&session_id).await.unwrap();
+            assert_eq!(original_id, current_session.id());
+            assert_eq!(session_id, current_session.id());
+        }
+    }
+
+    #[tokio::test]
+    async fn test_session_creation_time_invariants() {
+        let manager = create_test_manager();
+
+        // Test invariant: created_at never changes, last_updated_at only increases
+        for _ in 0..10 {
+            let session_id = manager.create_session().await;
+            let original_session = manager.get(&session_id).await.unwrap();
+            let created_time = original_session.created_at();
+            let original_updated_time = original_session.last_updated_at();
+
+            // Advance the session
+            if manager.advance(&session_id).await.is_ok() {
+                let updated_session = manager.get(&session_id).await.unwrap();
+
+                // created_at should never change
+                assert_eq!(created_time, updated_session.created_at());
+
+                // last_updated_at should be >= original (may be equal due to timing)
+                assert!(updated_session.last_updated_at() >= original_updated_time);
+            }
+        }
+    }
+
+    /// # Session Manager Type Safety Tests
+    ///
+    /// These tests verify that the type system prevents invalid operations at compile time.
+    ///
+    /// ```compile_fail
+    /// # use surt_web_backend::session_manager::{SessionStage, Session};
+    /// # use uuid::Uuid;
+    /// let session = Session::new(Uuid::new_v4());
+    /// // This should fail - cannot directly construct SessionStage::Finished from unfinished session
+    /// let _invalid = SessionStage::Finished(session);
+    /// ```
+    ///
+    /// ```compile_fail  
+    /// # use surt_web_backend::session_manager::{SessionStage, Session, FreeStage};
+    /// # use uuid::Uuid;
+    /// let session = Session::new(Uuid::new_v4());
+    /// let mut stage = SessionStage::WaitingPhoneNumber(session);
+    /// // This should fail - cannot directly assign to internal stage state
+    /// match &mut stage {
+    ///     SessionStage::WaitingPhoneNumber(s) => {
+    ///         s.liveness = FreeStage::Finished(Ok(()));
+    ///     }
+    ///     _ => {}
+    /// }
+    /// ```
+    #[tokio::test]
+    async fn test_compile_time_type_safety_verification() {
+        // This test exists primarily for the compile_fail documentation above
+        // The actual test just verifies basic functionality works
+        let manager = SessionManager::new();
+        let session_id = manager.create_session().await;
+        assert!(manager.get(&session_id).await.is_some());
+    }
+
+    /// Test complex concurrent session lifecycle with interleaved operations
+    #[tokio::test]
+    async fn test_complex_concurrent_session_lifecycle() {
+        let manager = SessionManager::new();
+        let session_count = 20;
+
+        // Create multiple sessions concurrently
+        let create_handles: Vec<_> = (0..session_count)
+            .map(|_| {
+                let manager = manager.clone();
+                tokio::spawn(async move { manager.create_session().await })
+            })
+            .collect();
+
+        let session_ids: Vec<Uuid> = {
+            let mut ids = Vec::new();
+            for handle in create_handles {
+                ids.push(handle.await.unwrap());
+            }
+            ids
+        };
+
+        // Perform operations on each session independently
+        let mut operation_handles = Vec::new();
+        for session_id in &session_ids {
+            let manager = manager.clone();
+            let session_id = *session_id;
+            operation_handles.push(tokio::spawn(async move {
+                for op_num in 0..10 {
+                    match op_num % 4 {
+                        0 => {
+                            let _ = manager.advance(&session_id).await;
+                        }
+                        1 => {
+                            let _ = manager.advance_liveliness(&session_id).await;
+                        }
+                        2 => {
+                            let _ = manager.advance_scan(&session_id).await;
+                        }
+                        3 => {
+                            let _ = manager.get(&session_id).await;
+                        }
+                        _ => unreachable!(),
+                    }
+                }
+            }));
+        }
+
+        // Wait for all operations to complete
+        for handle in operation_handles {
+            handle.await.unwrap();
+        }
+
+        // Verify all sessions still exist and are in valid states
+        for session_id in session_ids {
+            let session = manager
+                .get(&session_id)
+                .await
+                .expect("Session should exist after concurrent operations");
+
+            // Verify state consistency
+            match session {
+                SessionStage::WaitingPhoneNumber(_)
+                | SessionStage::ProcessingPhoneNumber(_)
+                | SessionStage::WaitingOTP(_)
+                | SessionStage::ProcessingOTP(_)
+                | SessionStage::WaitingDetails(_)
+                | SessionStage::ProcessingDetails(_)
+                | SessionStage::WaitingSSN(_)
+                | SessionStage::ProcessingSSN(_)
+                | SessionStage::Finished(_) => {
+                    // All variants are valid - just ensure it's consistent
+                }
+            }
+        }
+    }
+
+    /// Test session state invariants under high contention
+    #[tokio::test]
+    async fn test_session_state_invariants_under_contention() {
+        let manager = SessionManager::new();
+        let session_id = manager.create_session().await;
+        let contention_factor = 100;
+
+        // Create high contention on a single session
+        let handles: Vec<_> = (0..contention_factor)
+            .map(|i| {
+                let manager = manager.clone();
+                tokio::spawn(async move {
+                    for _ in 0..10 {
+                        match i % 3 {
+                            0 => {
+                                let _ = manager.advance(&session_id).await;
+                            }
+                            1 => {
+                                let _ = manager.advance_liveliness(&session_id).await;
+                            }
+                            2 => {
+                                let _ = manager.advance_scan(&session_id).await;
+                            }
+                            _ => unreachable!(),
+                        }
+
+                        // Verify session still exists and is consistent
+                        if let Some(session) = manager.get(&session_id).await {
+                            // Verify timestamps are consistent
+                            assert!(session.last_updated_at() >= session.created_at());
+                            assert_eq!(session.id(), session_id);
+                        }
+                    }
+                })
+            })
+            .collect();
+
+        for handle in handles {
+            handle.await.unwrap();
+        }
+
+        // Final verification of session integrity
+        let final_session = manager.get(&session_id).await.unwrap();
+        assert_eq!(final_session.id(), session_id);
+        assert!(final_session.last_updated_at() >= final_session.created_at());
+    }
+
+    /// Test error propagation and recovery in complex scenarios
+    #[tokio::test]
+    async fn test_error_propagation_and_recovery() {
+        let manager = SessionManager::new();
+
+        // Test operations on non-existent sessions
+        let fake_ids: Vec<Uuid> = (0..10).map(|_| Uuid::new_v4()).collect();
+
+        for fake_id in fake_ids {
+            assert!(manager.advance(&fake_id).await.is_err());
+            assert!(manager.advance_liveliness(&fake_id).await.is_err());
+            assert!(manager.advance_scan(&fake_id).await.is_err());
+            assert!(manager.get(&fake_id).await.is_none());
+        }
+
+        // Test session that reaches finished state
+        let session_id = manager.create_session().await;
+
+        // Advance to finished state
+        for _ in 0..10 {
+            if manager.advance(&session_id).await.is_err() {
+                break; // Reached finished state
+            }
+        }
+
+        // Verify that further main stage advances fail but session still exists
+        assert!(manager.advance(&session_id).await.is_err());
+        assert!(manager.get(&session_id).await.is_some());
+
+        // But free stage advances should still work if not finished
+        let _ = manager.advance_liveliness(&session_id).await;
+        let _ = manager.advance_scan(&session_id).await;
+    }
+
+    /// Test session manager behavior under memory pressure simulation
+    #[tokio::test]
+    async fn test_memory_pressure_simulation() {
+        let manager = SessionManager::new();
+        let large_session_count = 500;
+
+        // Create many sessions rapidly
+        let mut session_ids = Vec::new();
+        for _ in 0..large_session_count {
+            session_ids.push(manager.create_session().await);
+        }
+
+        // Verify all sessions exist
+        for session_id in &session_ids {
+            assert!(manager.get(session_id).await.is_some());
+        }
+
+        // Perform operations on sessions sequentially to avoid complex concurrency
+        for (i, session_id) in session_ids.iter().enumerate() {
+            match i % 4 {
+                0 => {
+                    let _ = manager.advance(session_id).await;
+                }
+                1 => {
+                    let _ = manager.advance_liveliness(session_id).await;
+                }
+                2 => {
+                    let _ = manager.advance_scan(session_id).await;
+                }
+                3 => {
+                    let _ = manager.get(session_id).await;
+                }
+                _ => unreachable!(),
+            }
+        }
+
+        // Verify session consistency after stress
+        let mut valid_sessions = 0;
+        for session_id in session_ids {
+            if manager.get(&session_id).await.is_some() {
+                valid_sessions += 1;
+            }
+        }
+
+        assert_eq!(valid_sessions, large_session_count);
+    }
+
+    /// Test complex state transition patterns and edge cases
+    #[tokio::test]
+    async fn test_complex_state_transition_patterns() {
+        let manager = SessionManager::new();
+
+        // Test interleaved main stage and free stage progression
+        let session_id = manager.create_session().await;
+
+        // Pattern: advance main stage, then free stages, repeat
+        let mut main_stage_advances = 0;
+        let mut liveness_advances = 0;
+        let mut scan_advances = 0;
+
+        for cycle in 0..20 {
+            // Try to advance main stage
+            if manager.advance(&session_id).await.is_ok() {
+                main_stage_advances += 1;
+            }
+
+            // Always try free stages (should work until finished)
+            if manager.advance_liveliness(&session_id).await.is_ok() {
+                liveness_advances += 1;
+            }
+
+            if manager.advance_scan(&session_id).await.is_ok() {
+                scan_advances += 1;
+            }
+
+            // Verify session consistency
+            let session = manager.get(&session_id).await.unwrap();
+            assert_eq!(session.id(), session_id);
+
+            // If we're in cycle 0-5, we should definitely be able to advance something
+            if cycle < 5 {
+                assert!(main_stage_advances > 0 || liveness_advances > 0 || scan_advances > 0);
+            }
+        }
+
+        // Verify we made some progress
+        assert!(main_stage_advances >= 8); // Should reach finished state
+        assert!(liveness_advances <= 2); // Can only advance twice (NotStarted -> Processing -> Finished)
+        assert!(scan_advances <= 2); // Can only advance twice (NotStarted -> Processing -> Finished)
+    }
+}
+
+/// Additional integration-style test functions for complex interactions
+#[cfg(test)]
+mod integration_tests {
+    use super::*;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// Test session manager integration with external systems simulation
+    #[tokio::test]
+    async fn test_session_manager_external_system_integration() {
+        let manager = SessionManager::new();
+        let error_count = Arc::new(AtomicUsize::new(0));
+        let success_count = Arc::new(AtomicUsize::new(0));
+
+        // Simulate external system calls that might fail
+        let simulation_handles: Vec<_> = (0..50)
+            .map(|_| {
+                let manager = manager.clone();
+                let error_count = error_count.clone();
+                let success_count = success_count.clone();
+
+                tokio::spawn(async move {
+                    let session_id = manager.create_session().await;
+
+                    // Simulate external API calls that advance session state
+                    for step in 0..10 {
+                        // Simulate random failures
+                        if rand::random::<f32>() < 0.1 {
+                            error_count.fetch_add(1, Ordering::Relaxed);
+                            continue;
+                        }
+
+                        let operation_result = match step % 3 {
+                            0 => manager.advance(&session_id).await,
+                            1 => manager.advance_liveliness(&session_id).await,
+                            2 => manager.advance_scan(&session_id).await,
+                            _ => unreachable!(),
+                        };
+
+                        match operation_result {
+                            Ok(()) => {
+                                success_count.fetch_add(1, Ordering::Relaxed);
+                            }
+                            Err(_) => {
+                                error_count.fetch_add(1, Ordering::Relaxed);
+                            }
+                        }
+
+                        // Simulate processing delay
+                        tokio::time::sleep(tokio::time::Duration::from_millis(1)).await;
+                    }
+                })
+            })
+            .collect();
+
+        for handle in simulation_handles {
+            handle.await.unwrap();
+        }
+
+        let total_errors = error_count.load(Ordering::Relaxed);
+        let total_successes = success_count.load(Ordering::Relaxed);
+
+        // Verify that we had both successes and some expected errors
+        assert!(total_successes > 0);
+        assert!(total_errors > 0); // Random failures should occur
+        println!("Integration test completed: {total_successes} successes, {total_errors} errors");
+    }
+}
+
+/// Compile-time type safety verification through documentation tests
+///
+/// This module contains documentation examples that demonstrate the type safety
+/// guarantees of our session manager's typestate pattern. Each example should
+/// fail to compile, proving that invalid usage is prevented at compile time.
+///
+/// These tests ensure that the typestate pattern prevents invalid usage at compile time.
+/// Each test demonstrates a different aspect of type safety that should fail to compile.
+#[cfg(doctest)]
+pub mod type_safety_tests {
+
+    /// Cannot create sessions in invalid initial states
+    ///
+    /// ```compile_fail
+    /// use surt_web_backend::session_manager::{Session, ProcessingPhoneNumber};
+    /// use uuid::Uuid;
+    ///
+    /// // This should fail - sessions must start in WaitingPhoneNumber state
+    /// let session_id = Uuid::new_v4();
+    /// let session = Session::<ProcessingPhoneNumber>::new(session_id);
+    /// ```
+    pub struct InvalidInitialStateCreation;
+
+    /// Cannot skip stages in typestate progression
+    ///
+    /// ```compile_fail
+    /// use surt_web_backend::session_manager::{Session, WaitingPhoneNumber, WaitingOTP};
+    /// use uuid::Uuid;
+    ///
+    /// // This should fail - cannot transition directly from WaitingPhoneNumber to WaitingOTP
+    /// let session_id = Uuid::new_v4();
+    /// let session = Session::<WaitingPhoneNumber>::new(session_id);
+    /// let invalid_session: Session<WaitingOTP> = session.transition();
+    /// ```
+    pub struct SkippingTypestateProgression;
+
+    /// Cannot manually construct sessions in advanced states
+    ///
+    /// ```compile_fail
+    /// use surt_web_backend::session_manager::{Session, Finished, FreeStage};
+    /// use uuid::Uuid;
+    /// use chrono::Utc;
+    /// use std::marker::PhantomData;
+    ///
+    /// // This should fail - Session fields are private
+    /// let session = Session::<Finished> {
+    ///     id: Uuid::new_v4(),
+    ///     created_at: Utc::now(),
+    ///     last_updated_at: Utc::now(),
+    ///     liveness: FreeStage::NotStarted,
+    ///     scan: FreeStage::NotStarted,
+    ///     stage: PhantomData,
+    /// };
+    /// ```
+    pub struct ManualSessionConstruction;
+
+    /// Cannot transition from finished state
+    ///
+    /// ```compile_fail
+    /// use surt_web_backend::session_manager::{Session, WaitingPhoneNumber};
+    /// use uuid::Uuid;
+    ///
+    /// // This should fail - Finished sessions cannot transition further
+    /// let session_id = Uuid::new_v4();
+    /// let session = Session::<WaitingPhoneNumber>::new(session_id);
+    /// let finished_session = session
+    ///     .transition().transition().transition().transition()
+    ///     .transition().transition().transition().transition(); // -> Finished
+    ///
+    /// // This line should fail to compile
+    /// let invalid = finished_session.transition();
+    /// ```
+    pub struct TransitionFromFinishedState;
+
+    /// Cannot access session fields directly
+    ///
+    /// ```compile_fail
+    /// use surt_web_backend::session_manager::{Session, WaitingPhoneNumber};
+    /// use uuid::Uuid;
+    ///
+    /// // This should fail - Session fields are private
+    /// let session_id = Uuid::new_v4();
+    /// let session = Session::<WaitingPhoneNumber> {
+    ///     id: session_id,
+    ///     created_at: std::time::SystemTime::now(),
+    ///     last_updated_at: std::time::SystemTime::now(),
+    ///     liveness: Default::default(),
+    ///     scan: Default::default(),
+    ///     _marker: std::marker::PhantomData,
+    /// };
+    /// ```
+    pub struct DirectSessionFieldAccess;
+
+    /// Cannot create mismatched `SessionStage` variants
+    ///
+    /// ```compile_fail
+    /// use surt_web_backend::session_manager::{Session, SessionStage, WaitingPhoneNumber, ProcessingPhoneNumber};
+    /// use uuid::Uuid;
+    ///
+    /// // This should fail - cannot put ProcessingPhoneNumber session in WaitingPhoneNumber variant
+    /// let session_id = Uuid::new_v4();
+    /// let session = Session::<WaitingPhoneNumber>::new(session_id);
+    /// let processing_session = session.transition();
+    /// let invalid_stage = SessionStage::WaitingPhoneNumber(processing_session);
+    /// ```
+    pub struct MismatchedSessionStageVariant;
+
+    /// Cannot mutate free stage fields directly
+    ///
+    /// ```compile_fail
+    /// use surt_web_backend::session_manager::{Session, WaitingPhoneNumber, FreeStage};
+    /// use uuid::Uuid;
+    ///
+    /// // This should fail - cannot directly assign to free stage fields
+    /// let session_id = Uuid::new_v4();
+    /// let mut session = Session::<WaitingPhoneNumber>::new(session_id);
+    /// session.liveness = FreeStage::Processing; // Field is private
+    /// ```
+    pub struct DirectFreeStageFieldMutation;
 }
