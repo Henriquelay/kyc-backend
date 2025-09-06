@@ -61,6 +61,12 @@ impl Worker {
         }
     }
 
+    /// Gets a reference to the session manager
+    #[must_use]
+    pub(crate) fn session_manager(&self) -> &SessionManager {
+        &self.sessions
+    }
+
     #[tracing::instrument(skip(self))]
     pub(crate) async fn new_session(&self) -> Uuid {
         let session_id = self.sessions.create_session().await;

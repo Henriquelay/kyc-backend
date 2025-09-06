@@ -33,7 +33,8 @@ pub fn router() -> axum::Router {
                     otp::router()
                         .merge(details::router())
                         .merge(document_scan::router())
-                        .merge(liveness::router()),
+                        .merge(liveness::router())
+                        .merge(result::router()),
                 )
                 .with_state(Worker::new()),
         )
