@@ -59,6 +59,7 @@ impl RequestState for Finished {}
 
 /// Acknowledgment response
 #[derive(Debug, Serialize)]
+#[allow(clippy::struct_field_names)]
 struct Ack {
     ack: bool,
     session_id: Uuid,

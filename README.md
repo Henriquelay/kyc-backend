@@ -15,7 +15,7 @@ The application is built as a Rust web service with the following components:
 - **API Layer**: Fast-responding endpoints for each KYC stage
 - **Monitoring**: Health endpoint and structured logging
 
-### Docker Architecture
+### Docker Architecture (unfinished)
 
 The application includes a multi-stage Docker build:
 
@@ -47,30 +47,21 @@ For the 20,000 requests/second target:
 The production architecture would use:
 1. **API Tier**: Stateless Rust services (multiple instances)
 2. **State Store**: Redis cluster for session state
-3. **Work Queue**: RabbitMQ for processing tasks 
-4. **Persistence**: PostgreSQL for completed session data
-
-### Container Orchestration
-
-The Docker Compose setup includes:
-- **Development**: Single application container
-- **Production profile**: Application + Redis + PostgreSQL + Nginx reverse proxy
-- **Horizontal scaling**: `docker-compose up --scale surt-backend=N`
-- **Rate limiting**: Nginx configured for 100 req/s per IP with burst allowance
+3. **Persistence**: PostgreSQL for completed session data
 
 ## API Specification
 
 ### Endpoints
 
-| Endpoint | Method | Description |
-|----------|--------|-------------|
-| `/health` | GET | Service health check |
-| `/session/new` | POST | Create a new session with phone number |
-| `/session/{id}/liveness` | POST | Confirm user liveness |
-| `/session/{id}/otp` | POST | Submit OTP verification code |
-| `/session/{id}/details` | POST | Submit personal details |
-| `/session/{id}/document-scan` | POST | Submit document scan information |
-| `/session/{id}/result` | POST | Get current verification status |
+| Endpoint                      | Method | Description                            |
+| ----------------------------- | ------ | -------------------------------------- |
+| `/health`                     | GET    | Service health check                   |
+| `/session/new`                | POST   | Create a new session with phone number |
+| `/session/{id}/liveness`      | POST   | Confirm user liveness                  |
+| `/session/{id}/otp`           | POST   | Submit OTP verification code           |
+| `/session/{id}/details`       | POST   | Submit personal details                |
+| `/session/{id}/document-scan` | POST   | Submit document scan information       |
+| `/session/{id}/result`        | POST   | Get current verification status        |
 
 ### Example Requests/Responses
 
@@ -219,36 +210,28 @@ docker-compose up --build
 docker-compose up -d --build
 
 # View logs
-docker-compose logs -f surt-backend
+docker-compose logs -f backend
 
 # Stop the service
 docker-compose down
 ```
 
-### Option 3: Docker with Production Services
+### Option 3: Docker
 
 ```sh
 # Run with Redis and PostgreSQL for production-like environment
 docker-compose --profile production up --build
-
-# This starts:
-# - The main application
-# - Redis for state management
-# - PostgreSQL for persistence
-# - Nginx reverse proxy with rate limiting
 ```
 
 ### Option 4: Manual Docker Build
 
 ```sh
 # Build the Docker image
-docker build -t surt-backend .
+docker build -t backend .
 
 # Run the container
-docker run -p 3000:3000 -e RUST_LOG=info surt-backend
+docker run -p 3000:3000 -e RUST_LOG=info backend
 ```
-
-The server will start on `http://127.0.0.1:3000` (or `http://localhost` if using nginx).
 
 ### Quick Test Flow
 
@@ -389,19 +372,16 @@ cargo test --test integration_tests
 
 ```sh
 # Build the Docker image
-docker build -t surt-backend .
+docker build -t backend .
 
 # Run with Docker Compose
 docker-compose up --build
 
-# Run in production mode (with Redis, PostgreSQL, Nginx)
-docker-compose --profile production up --build
-
 # View logs
-docker-compose logs -f surt-backend
+docker-compose logs -f backend
 
 # Scale the application (run multiple instances)
-docker-compose up --scale surt-backend=3
+docker-compose up --scale backend=3
 
 # Stop all services
 docker-compose down
@@ -413,7 +393,7 @@ docker-compose down -v
 docker stats
 
 # Execute commands in running container
-docker-compose exec surt-backend sh
+docker-compose exec backend sh
 ```
 
 ### Documentation

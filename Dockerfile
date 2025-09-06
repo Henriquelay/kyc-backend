@@ -1,5 +1,5 @@
 # Use the official Rust image as a parent image for building
-FROM rust:1.89 as chef
+FROM rust:1 as chef
 RUN cargo install cargo-chef
 WORKDIR /app
 
@@ -17,7 +17,7 @@ RUN cargo chef cook --release --recipe-path recipe.json
 
 # Build application
 COPY . .
-RUN cargo build --release --package runner
+RUN cargo build --release --bin runner
 
 
 # Runtime stage - use scratch for minimal image size
@@ -31,3 +31,5 @@ EXPOSE 3000
 
 # Set the binary as the entrypoint of the container
 ENTRYPOINT ["/app/runner"]
+
+## Unfinished! For some unknown reason, it is not finding /app/runner
