@@ -46,17 +46,27 @@ pub(super) enum ValidationError {
 }
 
 impl Otp<Received> {
+    #[tracing::instrument(skip(self), fields(code_length = self.code.len()))]
     fn validate(self) -> Result<Otp<Validated>, ValidationError> {
+        tracing::debug!("Validating OTP code");
+        
         let code = self.code.trim().to_owned();
 
         if code.len() != 6 {
+            tracing::warn!(
+                code_length = code.len(),
+                expected_length = 6,
+                "OTP validation failed: invalid length"
+            );
             return Err(ValidationError::InvalidLength);
         }
 
         if !code.chars().all(|c| c.is_ascii_digit()) {
+            tracing::warn!("OTP validation failed: contains non-digit characters");
             return Err(ValidationError::InvalidCharacters);
         }
 
+        tracing::info!("OTP validation successful");
         Ok(Otp {
             code,
             state: PhantomData,
@@ -64,15 +74,42 @@ impl Otp<Received> {
     }
 }
 
+#[tracing::instrument(skip(worker, otp), fields(session_id = %session_id))]
 async fn handler(
     State(mut worker): State<Worker>,
     Path(session_id): Path<Uuid>,
     Json(otp): Json<Otp<Received>>,
 ) -> Ack {
+    tracing::info!(session_id = %session_id, "OTP verification request received");
+    
+    // Validate the OTP
+    match otp.validate() {
+        Ok(_validated_otp) => {
+            tracing::debug!(session_id = %session_id, "OTP validation passed");
+        }
+        Err(validation_error) => {
+            tracing::warn!(
+                session_id = %session_id,
+                error = %validation_error,
+                "OTP validation failed, but continuing"
+            );
+            // In a real app, you might want to return an error here
+        }
+    }
+
     let ack = Ack::from_session_id(session_id);
 
-    tokio::spawn(async move { worker.work(&ack.session_id).await });
+    tracing::info!(session_id = %session_id, "Spawning OTP background work");
+    tokio::spawn(async move { 
+        tracing::info!(session_id = %session_id, "OTP background work started");
+        if let Err(err) = worker.work(&ack.session_id).await {
+            tracing::error!(session_id = %session_id, error = %err, "OTP background work failed");
+        } else {
+            tracing::info!(session_id = %session_id, "OTP background work completed successfully");
+        }
+    });
 
+    tracing::debug!(session_id = %session_id, "Returning OTP acknowledgment");
     ack
 }
 

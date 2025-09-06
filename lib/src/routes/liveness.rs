@@ -44,11 +44,16 @@ pub(super) enum ValidationError {
 }
 
 impl LivenessCheck<Received> {
+    #[tracing::instrument(skip(self), fields(confirmed = self.confirmation))]
     fn validate(self) -> Result<LivenessCheck<Validated>, ValidationError> {
+        tracing::debug!("Validating liveness check");
+        
         if !self.confirmation {
+            tracing::warn!("Liveness check validation failed: not confirmed");
             return Err(ValidationError::NotConfirmed);
         }
 
+        tracing::info!("Liveness check validation successful");
         Ok(LivenessCheck {
             confirmation: self.confirmation,
             state: PhantomData,
@@ -56,15 +61,42 @@ impl LivenessCheck<Received> {
     }
 }
 
+#[tracing::instrument(skip(worker, liveness), fields(session_id = %session_id))]
 async fn handler(
     State(mut worker): State<Worker>,
     Path(session_id): Path<Uuid>,
     Json(liveness): Json<LivenessCheck<Received>>,
 ) -> Json<Ack> {
+    tracing::info!(session_id = %session_id, "Liveness check request received");
+    
+    // Validate the liveness check
+    match liveness.validate() {
+        Ok(_validated_liveness) => {
+            tracing::debug!(session_id = %session_id, "Liveness check validation passed");
+        }
+        Err(validation_error) => {
+            tracing::warn!(
+                session_id = %session_id,
+                error = %validation_error,
+                "Liveness check validation failed, but continuing"
+            );
+            // In a real app, you might want to return an error here
+        }
+    }
+
     let ack = Ack::from_session_id(session_id);
 
-    tokio::spawn(async move { worker.work_liveness(&session_id).await });
+    tracing::info!(session_id = %session_id, "Spawning liveness check background work");
+    tokio::spawn(async move { 
+        tracing::info!(session_id = %session_id, "Liveness check background work started");
+        if let Err(err) = worker.work_liveness(&session_id).await {
+            tracing::error!(session_id = %session_id, error = %err, "Liveness check background work failed");
+        } else {
+            tracing::info!(session_id = %session_id, "Liveness check background work completed successfully");
+        }
+    });
 
+    tracing::debug!(session_id = %session_id, "Returning liveness check acknowledgment");
     Json(ack)
 }
 

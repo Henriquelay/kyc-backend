@@ -55,23 +55,30 @@ pub(super) enum ValidationError {
 }
 
 impl DocumentScan<Received> {
+    #[tracing::instrument(skip(self), fields(name_length = self.full_name.len(), address_length = self.address.len()))]
     fn validate(self) -> Result<DocumentScan<Validated>, ValidationError> {
+        tracing::debug!("Validating document scan data");
+        
         let name = self.full_name.trim().to_owned();
         let day_of_birth = self.day_of_birth.trim().to_owned();
         let address = self.address.trim().to_owned();
 
         if name.is_empty() {
+            tracing::warn!("Document scan validation failed: empty name");
             return Err(ValidationError::EmptyName);
         }
 
         if day_of_birth.is_empty() {
+            tracing::warn!("Document scan validation failed: empty date of birth");
             return Err(ValidationError::EmptyDateOfBirth);
         }
 
         if address.is_empty() {
+            tracing::warn!("Document scan validation failed: empty address");
             return Err(ValidationError::EmptyAddress);
         }
 
+        tracing::info!("Document scan validation successful");
         Ok(DocumentScan {
             full_name: name,
             day_of_birth,
@@ -81,15 +88,42 @@ impl DocumentScan<Received> {
     }
 }
 
+#[tracing::instrument(skip(worker, doc_scan), fields(session_id = %session_id))]
 async fn handler(
     State(mut worker): State<Worker>,
     Path(session_id): Path<Uuid>,
     Json(doc_scan): Json<DocumentScan<Received>>,
 ) -> Ack {
+    tracing::info!(session_id = %session_id, "Document scan request received");
+    
+    // Validate the document scan data
+    match doc_scan.validate() {
+        Ok(_validated_doc_scan) => {
+            tracing::debug!(session_id = %session_id, "Document scan validation passed");
+        }
+        Err(validation_error) => {
+            tracing::warn!(
+                session_id = %session_id,
+                error = %validation_error,
+                "Document scan validation failed, but continuing"
+            );
+            // In a real app, you might want to return an error here
+        }
+    }
+
     let ack = Ack::from_session_id(session_id);
 
-    tokio::spawn(async move { worker.work_scan(&session_id).await });
+    tracing::info!(session_id = %session_id, "Spawning document scan background work");
+    tokio::spawn(async move { 
+        tracing::info!(session_id = %session_id, "Document scan background work started");
+        if let Err(err) = worker.work_scan(&session_id).await {
+            tracing::error!(session_id = %session_id, error = %err, "Document scan background work failed");
+        } else {
+            tracing::info!(session_id = %session_id, "Document scan background work completed successfully");
+        }
+    });
 
+    tracing::debug!(session_id = %session_id, "Returning document scan acknowledgment");
     ack
 }
 

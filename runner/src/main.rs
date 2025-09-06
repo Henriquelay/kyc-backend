@@ -1,3 +1,5 @@
+//! Main entry point for the application
+
 use backend::router;
 
 #[tokio::main]

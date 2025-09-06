@@ -51,13 +51,22 @@ pub(super) enum ValidationError {
 }
 
 impl Details<Received> {
+    #[tracing::instrument(skip(self), fields(name_length = self.full_name.len(), ssn_length = self.ssn.len()))]
     fn validate(self) -> Result<Details<Validated>, ValidationError> {
+        tracing::debug!("Validating personal details");
+        
         // Validate that the date is in the past
         let today = chrono::Local::now().date_naive();
         if self.day_of_birth > today {
+            tracing::warn!(
+                birth_date = %self.day_of_birth,
+                today = %today,
+                "Details validation failed: birth date is in the future"
+            );
             return Err(ValidationError::DateInFuture);
         }
 
+        tracing::info!("Personal details validation successful");
         Ok(Details {
             full_name: self.full_name,
             day_of_birth: self.day_of_birth,
@@ -67,15 +76,42 @@ impl Details<Received> {
     }
 }
 
+#[tracing::instrument(skip(worker, details), fields(session_id = %session_id))]
 async fn handler(
     State(mut worker): State<Worker>,
     Path(session_id): Path<Uuid>,
     Json(details): Json<Details<Received>>,
 ) -> Json<Ack> {
+    tracing::info!(session_id = %session_id, "Personal details submission request received");
+    
+    // Validate the details
+    match details.validate() {
+        Ok(_validated_details) => {
+            tracing::debug!(session_id = %session_id, "Personal details validation passed");
+        }
+        Err(validation_error) => {
+            tracing::warn!(
+                session_id = %session_id,
+                error = %validation_error,
+                "Personal details validation failed, but continuing"
+            );
+            // In a real app, you might want to return an error here
+        }
+    }
+
     let ack = Ack::from_session_id(session_id);
 
-    tokio::spawn(async move { worker.work(&session_id).await });
+    tracing::info!(session_id = %session_id, "Spawning personal details background work");
+    tokio::spawn(async move { 
+        tracing::info!(session_id = %session_id, "Personal details background work started");
+        if let Err(err) = worker.work(&session_id).await {
+            tracing::error!(session_id = %session_id, error = %err, "Personal details background work failed");
+        } else {
+            tracing::info!(session_id = %session_id, "Personal details background work completed successfully");
+        }
+    });
 
+    tracing::debug!(session_id = %session_id, "Returning personal details acknowledgment");
     Json(ack)
 }
 

@@ -217,6 +217,7 @@ pub(crate) enum SessionStage {
 /// - Waiting: The session is waiting for some input or action
 /// - Processing: The session is currently being processed
 /// - Finished: The session has completed its processing
+#[derive(Debug, Clone, Copy)]
 pub(crate) enum StageKind {
     /// The session is waiting for some input or action
     Waiting,
@@ -407,6 +408,7 @@ impl SessionManager {
     }
 
     /// Creates a new session
+    #[tracing::instrument(skip(self), fields(session_id))]
     pub(crate) async fn create_session(&self) -> Uuid {
         let mut sessions = self.sessions.write().await;
         // retries creating a session until it succeeds
@@ -416,31 +418,64 @@ impl SessionManager {
             match entry {
                 Entry::Vacant(entry) => {
                     entry.insert(SessionStage::WaitingPhoneNumber(Session::new(session_id)));
+                    tracing::info!(session_id = %session_id, "New session created");
+                    tracing::Span::current().record("session_id", tracing::field::display(session_id));
                     return session_id;
                 }
-                Entry::Occupied(_) => {}
+                Entry::Occupied(_) => {
+                    tracing::debug!(session_id = %session_id, "Session ID collision, retrying");
+                }
             }
         }
     }
 
     /// Retrieves a session by its ID
+    #[tracing::instrument(skip(self), fields(session_id = %session_id))]
     pub(crate) async fn get(&self, session_id: &Uuid) -> Option<SessionStage> {
         let sessions = self.sessions.read().await;
-        sessions.get(session_id).copied()
+        let session = sessions.get(session_id).copied();
+        
+        match &session {
+            Some(stage) => {
+                tracing::debug!(
+                    session_id = %session_id,
+                    stage_kind = ?stage.kind(),
+                    "Session retrieved"
+                );
+            }
+            None => {
+                tracing::warn!(session_id = %session_id, "Session not found");
+            }
+        }
+        
+        session
     }
 
     /// Advances the session to the next stage
     ///
     /// # Errors
     /// Returns an error if the session is already finished
+    #[tracing::instrument(skip(self), fields(session_id = %session_id), err)]
     pub(crate) async fn advance(&self, session_id: &Uuid) -> Result<(), SessionError> {
         let mut sessions = self.sessions.write().await;
         let stage = sessions
             .get_mut(session_id)
             .ok_or(SessionError::SessionNotFound)?;
+        
+        let old_kind = stage.kind();
+        
         *stage = stage
             .transition()
             .ok_or(SessionError::SessionAlreadyFinished)?;
+
+        let new_kind = stage.kind();
+        
+        tracing::info!(
+            session_id = %session_id,
+            from_stage = ?old_kind,
+            to_stage = ?new_kind,
+            "Session advanced to next stage"
+        );
 
         Ok(())
     }
@@ -449,24 +484,36 @@ impl SessionManager {
     ///
     /// # Errors
     /// Returns an error if the session is already finished
+    #[tracing::instrument(skip(self), fields(session_id = %session_id), err)]
     pub(crate) async fn advance_liveliness(&self, session_id: &Uuid) -> Result<(), SessionError> {
         let mut sessions = self.sessions.write().await;
         let stage = sessions
             .get_mut(session_id)
             .ok_or(SessionError::SessionNotFound)?;
-        stage.advance_liveliness()
+        
+        tracing::debug!(session_id = %session_id, "Advancing liveliness stage");
+        stage.advance_liveliness()?;
+        
+        tracing::info!(session_id = %session_id, "Liveliness stage advanced");
+        Ok(())
     }
 
     /// Advances the scan stage of the session
     ///
     /// # Errors
     /// Returns an error if the session is already finished
+    #[tracing::instrument(skip(self), fields(session_id = %session_id), err)]
     pub(crate) async fn advance_scan(&self, session_id: &Uuid) -> Result<(), SessionError> {
         let mut sessions = self.sessions.write().await;
         let stage = sessions
             .get_mut(session_id)
             .ok_or(SessionError::SessionNotFound)?;
-        stage.advance_scan()
+        
+        tracing::debug!(session_id = %session_id, "Advancing scan stage");
+        stage.advance_scan()?;
+        
+        tracing::info!(session_id = %session_id, "Scan stage advanced");
+        Ok(())
     }
 }
 #[cfg(test)]

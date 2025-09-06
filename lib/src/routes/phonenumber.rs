@@ -39,33 +39,70 @@ pub(super) enum ValidationError {
 }
 
 impl PhoneNumber<Received> {
+    #[tracing::instrument(skip(self), fields(phone_number_length = self.number.len()))]
     fn validate(mut self) -> Result<PhoneNumber<Validated>, ValidationError> {
+        tracing::debug!("Validating phone number");
+        
         self.number = self.number.trim().to_string();
+        
         // Basic validation: check if the number starts with '+' and is followed by at least one digit
         if self.number.starts_with('+')
             && self.number.len() > 1
             && self.number[1..].chars().all(|c| c.is_ascii_digit())
         {
+            tracing::info!(
+                phone_number_length = self.number.len(),
+                "Phone number validation successful"
+            );
             Ok(PhoneNumber {
                 number: self.number,
                 state: PhantomData,
             })
         } else {
+            tracing::warn!(
+                phone_number = %self.number,
+                "Phone number validation failed"
+            );
             Err(ValidationError::InvalidCountryCode(self.number))
         }
     }
 }
 
+#[tracing::instrument(skip(worker, phone), fields(session_id))]
 async fn handler(
     State(mut worker): State<Worker>,
     Json(phone): Json<PhoneNumber<Received>>,
 ) -> Ack {
+    tracing::info!("New session request received");
+    
+    // Note: In a real implementation, we would validate the phone number
+    // For now, we'll just log the validation attempt
+    match phone.validate() {
+        Ok(_validated_phone) => {
+            tracing::debug!("Phone number validation passed");
+        }
+        Err(validation_error) => {
+            tracing::warn!(error = %validation_error, "Phone number validation failed, but continuing");
+            // In a real app, you might want to return an error here
+        }
+    }
+
     let session_id = worker.new_session().await;
+    tracing::Span::current().record("session_id", tracing::field::display(session_id));
 
     let ack = Ack::from_session_id(session_id);
 
-    tokio::spawn(async move { worker.work(&session_id).await });
+    tracing::info!(session_id = %session_id, "Session created, spawning background work");
+    tokio::spawn(async move { 
+        tracing::info!(session_id = %session_id, "Background work started");
+        if let Err(err) = worker.work(&session_id).await {
+            tracing::error!(session_id = %session_id, error = %err, "Background work failed");
+        } else {
+            tracing::info!(session_id = %session_id, "Background work completed successfully");
+        }
+    });
 
+    tracing::debug!(session_id = %session_id, "Returning acknowledgment");
     ack
 }
 
