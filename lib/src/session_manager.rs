@@ -26,7 +26,7 @@ pub enum SessionError {
 }
 
 /// Trait representing a single stage in the session flow
-pub trait Stage {}
+trait Stage {}
 
 /// Macro to define a new flow stage
 macro_rules! stage {
@@ -36,7 +36,7 @@ macro_rules! stage {
         /// This a zero-sized type, so it is used for compile-time checking
         /// and then erased, thus having zero runtime overhead
         #[derive(Debug, Clone, Copy)]
-        pub struct $name;
+        struct $name;
         impl Stage for $name {}
     };
 }
@@ -55,7 +55,7 @@ stage!(Finished);
 ///
 /// Free-flowing sessions are not multi-stage and can be interacted independently
 #[derive(Debug, Clone, Copy, Default)]
-pub enum FreeStage {
+enum FreeStage {
     /// Processing for this stage has not started yet
     #[default]
     NotStarted,
@@ -77,7 +77,7 @@ impl FreeStage {
 
 /// Represents the current stage of the session flow, along with metadata
 #[derive(Debug, Clone, Copy, Default)]
-pub struct Session<S: Stage> {
+pub(crate) struct Session<S: Stage> {
     id: Uuid,
     created_at: DateTime<Utc>,
     last_updated_at: DateTime<Utc>,
@@ -115,7 +115,7 @@ transition!(ProcessingSSN => Finished);
 impl Session<WaitingPhoneNumber> {
     /// Starts a new stage from the initial state
     #[must_use = "This does not have any side effects"]
-    pub fn new(id: Uuid) -> Self {
+    fn new(id: Uuid) -> Self {
         let now = Utc::now();
         Session {
             id,
@@ -129,7 +129,7 @@ impl Session<WaitingPhoneNumber> {
 }
 
 /// Common methods for different Stage types (since we use typestate pattern)
-pub trait StageExt {
+trait StageExt {
     /// Returns the unique identifier of the session
     #[must_use = "This does not have any side effects"]
     fn id(&self) -> Uuid;
@@ -191,7 +191,7 @@ impl<S: Stage> StageExt for Session<S> {
 
 /// Union type representing all possible session stages in a single simple type
 #[derive(Debug, Clone, Copy)]
-pub enum SessionStage {
+pub(crate) enum SessionStage {
     /// Waiting for phone number stage
     WaitingPhoneNumber(Session<WaitingPhoneNumber>),
     /// Processing phone number stage
@@ -217,7 +217,7 @@ pub enum SessionStage {
 /// - Waiting: The session is waiting for some input or action
 /// - Processing: The session is currently being processed
 /// - Finished: The session has completed its processing
-pub enum StageKind {
+pub(crate) enum StageKind {
     /// The session is waiting for some input or action
     Waiting,
     /// The session is currently being processed
@@ -233,7 +233,7 @@ pub enum StageKind {
 impl SessionStage {
     /// Returns the kind of the session stage
     #[must_use]
-    pub fn kind(&self) -> StageKind {
+    pub(crate) fn kind(&self) -> StageKind {
         match self {
             SessionStage::WaitingPhoneNumber(_)
             | SessionStage::WaitingOTP(_)
@@ -249,7 +249,7 @@ impl SessionStage {
 
     /// Returns the unique identifier of the session
     #[must_use = "This does not have any side effects"]
-    pub fn id(&self) -> Uuid {
+    fn id(&self) -> Uuid {
         match self {
             SessionStage::WaitingPhoneNumber(session) => session.id(),
             SessionStage::ProcessingPhoneNumber(session) => session.id(),
@@ -293,7 +293,7 @@ impl SessionStage {
 
     /// Creation timestamp of the session
     #[must_use = "This does not have any side effects"]
-    pub fn created_at(&self) -> DateTime<Utc> {
+    pub(crate) fn created_at(&self) -> DateTime<Utc> {
         match self {
             SessionStage::WaitingPhoneNumber(session) => session.created_at(),
             SessionStage::ProcessingPhoneNumber(session) => session.created_at(),
@@ -309,7 +309,7 @@ impl SessionStage {
 
     /// Last updated timestamp of the session
     #[must_use = "This does not have any side effects"]
-    pub fn last_updated_at(&self) -> DateTime<Utc> {
+    pub(crate) fn last_updated_at(&self) -> DateTime<Utc> {
         match self {
             SessionStage::WaitingPhoneNumber(session) => session.last_updated_at(),
             SessionStage::ProcessingPhoneNumber(session) => session.last_updated_at(),
@@ -325,7 +325,7 @@ impl SessionStage {
 
     /// Current liveliness stage of the session
     #[must_use = "This does not have any side effects"]
-    pub fn liveness(&self) -> FreeStage {
+    pub(crate) fn liveness(&self) -> FreeStage {
         match self {
             SessionStage::WaitingPhoneNumber(session) => session.liveness,
             SessionStage::ProcessingPhoneNumber(session) => session.liveness,
@@ -341,7 +341,7 @@ impl SessionStage {
 
     /// Current scan stage of the session
     #[must_use = "This does not have any side effects"]
-    pub fn scan(&self) -> FreeStage {
+    pub(crate) fn scan(&self) -> FreeStage {
         match self {
             SessionStage::WaitingPhoneNumber(session) => session.scan,
             SessionStage::ProcessingPhoneNumber(session) => session.scan,
@@ -359,7 +359,7 @@ impl SessionStage {
     ///
     /// # Errors
     /// Returns an error if the session is already finished
-    pub fn advance_liveliness(&mut self) -> Result<(), SessionError> {
+    pub(crate) fn advance_liveliness(&mut self) -> Result<(), SessionError> {
         match self {
             SessionStage::WaitingPhoneNumber(session) => session.advance_liveliness(),
             SessionStage::ProcessingPhoneNumber(session) => session.advance_liveliness(),
@@ -377,7 +377,7 @@ impl SessionStage {
     ///
     /// # Errors
     /// Returns an error if the session is already finished
-    pub fn advance_scan(&mut self) -> Result<(), SessionError> {
+    pub(crate) fn advance_scan(&mut self) -> Result<(), SessionError> {
         match self {
             SessionStage::WaitingPhoneNumber(session) => session.advance_scan(),
             SessionStage::ProcessingPhoneNumber(session) => session.advance_scan(),
@@ -394,20 +394,20 @@ impl SessionStage {
 
 /// Session manager for handling user sessions in-memory
 #[derive(Debug, Clone, Default)]
-pub struct SessionManager {
+pub(crate) struct SessionManager {
     sessions: Arc<RwLock<HashMap<Uuid, SessionStage>>>,
 }
 impl SessionManager {
     /// Creates a new session manager
     #[must_use = "This does not have any side effects"]
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             sessions: Arc::new(RwLock::new(HashMap::new())),
         }
     }
 
     /// Creates a new session
-    pub async fn create_session(&self) -> Uuid {
+    pub(crate) async fn create_session(&self) -> Uuid {
         let mut sessions = self.sessions.write().await;
         // retries creating a session until it succeeds
         loop {
@@ -424,7 +424,7 @@ impl SessionManager {
     }
 
     /// Retrieves a session by its ID
-    pub async fn get(&self, session_id: &Uuid) -> Option<SessionStage> {
+    pub(crate) async fn get(&self, session_id: &Uuid) -> Option<SessionStage> {
         let sessions = self.sessions.read().await;
         sessions.get(session_id).copied()
     }
@@ -433,7 +433,7 @@ impl SessionManager {
     ///
     /// # Errors
     /// Returns an error if the session is already finished
-    pub async fn advance(&self, session_id: &Uuid) -> Result<(), SessionError> {
+    pub(crate) async fn advance(&self, session_id: &Uuid) -> Result<(), SessionError> {
         let mut sessions = self.sessions.write().await;
         let stage = sessions
             .get_mut(session_id)
@@ -449,7 +449,7 @@ impl SessionManager {
     ///
     /// # Errors
     /// Returns an error if the session is already finished
-    pub async fn advance_liveliness(&self, session_id: &Uuid) -> Result<(), SessionError> {
+    pub(crate) async fn advance_liveliness(&self, session_id: &Uuid) -> Result<(), SessionError> {
         let mut sessions = self.sessions.write().await;
         let stage = sessions
             .get_mut(session_id)
@@ -461,7 +461,7 @@ impl SessionManager {
     ///
     /// # Errors
     /// Returns an error if the session is already finished
-    pub async fn advance_scan(&self, session_id: &Uuid) -> Result<(), SessionError> {
+    pub(crate) async fn advance_scan(&self, session_id: &Uuid) -> Result<(), SessionError> {
         let mut sessions = self.sessions.write().await;
         let stage = sessions
             .get_mut(session_id)

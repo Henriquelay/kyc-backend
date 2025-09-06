@@ -1,3 +1,6 @@
+//! Load test for the session lifecycle
+#![allow(unused_crate_dependencies)]
+
 use std::process::{Child, Command};
 use std::time::Duration;
 use tokio::time::sleep;
@@ -5,7 +8,6 @@ use tokio::time::sleep;
 use criterion::{Criterion, Throughput, criterion_group, criterion_main};
 use reqwest::Client;
 use tokio::runtime::Runtime;
-use uuid::Uuid;
 
 const TARGET_RPS: u64 = 20_000;
 const BASE_URL: &str = "http://127.0.0.1:3000";
@@ -26,7 +28,7 @@ fn load_test(c: &mut Criterion) {
 
     // Start the server and wait for it to be ready
     let server_process = Command::new("cargo")
-        .args(["run", "--release"])
+        .args(["run", "--release", "--package", "runner"])
         .spawn()
         .expect("Failed to start server");
 
@@ -48,8 +50,8 @@ fn load_test(c: &mut Criterion) {
     });
 
     let mut group = c.benchmark_group("Session Lifecycle Load Test");
-    group.sample_size(100);
-    group.measurement_time(Duration::from_secs(10));
+    group.sample_size(300);
+    group.measurement_time(Duration::from_secs(60));
     group.throughput(Throughput::Elements(TARGET_RPS));
 
     group.bench_function("Full Session Lifecycle awaiting", |b| {

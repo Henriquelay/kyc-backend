@@ -23,7 +23,7 @@ impl Mock {
 
 /// Work-related errors
 #[derive(Debug, thiserror::Error, Clone, Copy)]
-pub enum WorkError {
+pub(crate) enum WorkError {
     /// Error related to session management
     #[error(transparent)]
     SessionError(#[from] SessionError),
@@ -37,7 +37,7 @@ pub enum WorkError {
 
 /// Mock worker for simulating session processing
 #[derive(Debug, Clone)]
-pub struct Worker {
+pub(crate) struct Worker {
     mock: Mock,
     sessions: SessionManager,
 }
@@ -51,7 +51,7 @@ impl Default for Worker {
 impl Worker {
     /// Creates a new worker instance
     #[must_use]
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             mock: Mock::new(),
             sessions: SessionManager::new(),

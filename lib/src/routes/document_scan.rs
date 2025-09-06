@@ -35,7 +35,7 @@ where
 {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("DocumentScan")
-            .field("name", &"[redacted]")
+            .field("full_name", &"[redacted]")
             .field("day_of_birth", &"[redacted]")
             .field("address", &"[redacted]")
             .field("state", &self.state)
@@ -81,7 +81,6 @@ impl DocumentScan<Received> {
     }
 }
 
-#[axum::debug_handler]
 async fn handler(
     State(mut worker): State<Worker>,
     Path(session_id): Path<Uuid>,
@@ -105,7 +104,7 @@ mod tests {
         body::Body,
         http::{Request, StatusCode},
     };
-    use serde_json;
+
     use tower::ServiceExt;
 
     /// Helper function to create a test worker

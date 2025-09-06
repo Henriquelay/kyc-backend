@@ -1,7 +1,12 @@
 use std::marker::PhantomData;
 
-use axum::{Json, Router, extract::State, routing::post};
+use axum::{
+    Json, Router,
+    extract::{Path, State},
+    routing::post,
+};
 use serde::Deserialize;
+use uuid::Uuid;
 
 use crate::{
     mock::Worker,
@@ -9,24 +14,24 @@ use crate::{
 };
 
 #[derive(Deserialize)]
-pub(super) struct PhoneNumber<S>
+pub(super) struct Otp<S>
 where
     S: RequestState,
 {
-    /// The phone number in E.164 format
-    pub number: String,
+    /// The 6-digit OTP code
+    pub code: String,
     /// Metadata state of the request
     #[serde(skip)]
     state: PhantomData<S>,
 }
 
-impl<S> std::fmt::Debug for PhoneNumber<S>
+impl<S> std::fmt::Debug for Otp<S>
 where
     S: RequestState,
 {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("PhoneNumber")
-            .field("number", &"[redacted]")
+        f.debug_struct("Otp")
+            .field("code", &"[redacted]")
             .field("state", &self.state)
             .finish()
     }
@@ -34,44 +39,45 @@ where
 
 #[derive(Debug, thiserror::Error)]
 pub(super) enum ValidationError {
-    #[error("Invalid country code: {0}")]
-    InvalidCountryCode(String),
+    #[error("OTP code must be exactly 6 digits")]
+    InvalidLength,
+    #[error("OTP code must contain only digits")]
+    InvalidCharacters,
 }
 
-impl PhoneNumber<Received> {
-    fn validate(mut self) -> Result<PhoneNumber<Validated>, ValidationError> {
-        self.number = self.number.trim().to_string();
-        // Basic validation: check if the number starts with '+' and is followed by at least one digit
-        if self.number.starts_with('+')
-            && self.number.len() > 1
-            && self.number[1..].chars().all(|c| c.is_ascii_digit())
-        {
-            Ok(PhoneNumber {
-                number: self.number,
-                state: PhantomData,
-            })
-        } else {
-            Err(ValidationError::InvalidCountryCode(self.number))
+impl Otp<Received> {
+    fn validate(self) -> Result<Otp<Validated>, ValidationError> {
+        let code = self.code.trim().to_owned();
+
+        if code.len() != 6 {
+            return Err(ValidationError::InvalidLength);
         }
+
+        if !code.chars().all(|c| c.is_ascii_digit()) {
+            return Err(ValidationError::InvalidCharacters);
+        }
+
+        Ok(Otp {
+            code,
+            state: PhantomData,
+        })
     }
 }
 
-#[axum::debug_handler]
 async fn handler(
     State(mut worker): State<Worker>,
-    Json(phone): Json<PhoneNumber<Received>>,
+    Path(session_id): Path<Uuid>,
+    Json(otp): Json<Otp<Received>>,
 ) -> Ack {
-    let session_id = worker.new_session().await;
-
     let ack = Ack::from_session_id(session_id);
 
-    tokio::spawn(async move { worker.work(&session_id).await });
+    tokio::spawn(async move { worker.work(&ack.session_id).await });
 
     ack
 }
 
 pub(super) fn router() -> Router<Worker> {
-    Router::new().route("/new", post(handler))
+    Router::new().route("/otp", post(handler))
 }
 
 #[cfg(test)]
@@ -95,7 +101,7 @@ mod tests {
     fn create_test_app() -> Router {
         let worker = create_test_worker();
         Router::new()
-            .route("/phonenumber", post(handler))
+            .route("/otp/{session_id}", post(handler))
             .with_state(worker)
     }
 
@@ -109,179 +115,200 @@ mod tests {
             .unwrap()
     }
 
-    #[test]
-    fn test_phonenumber_valid_validation() {
-        let phone = PhoneNumber::<Received> {
-            number: "+1234567890".to_string(),
-            state: PhantomData,
-        };
-
-        let validated = phone.validate().unwrap();
-        assert_eq!(validated.number, "+1234567890");
+    /// Helper function to generate a test UUID
+    fn test_uuid() -> Uuid {
+        Uuid::new_v4()
     }
 
     #[test]
-    fn test_phonenumber_trimming() {
-        let phone = PhoneNumber::<Received> {
-            number: "  +1234567890  ".to_string(),
+    fn test_otp_valid_validation() {
+        let otp = Otp::<Received> {
+            code: "123456".to_string(),
             state: PhantomData,
         };
 
-        let validated = phone.validate().unwrap();
-        assert_eq!(validated.number, "+1234567890");
+        let validated = otp.validate().unwrap();
+        assert_eq!(validated.code, "123456");
     }
 
     #[test]
-    fn test_phonenumber_invalid_no_plus_validation() {
-        let phone = PhoneNumber::<Received> {
-            number: "1234567890".to_string(),
+    fn test_otp_trimming() {
+        let otp = Otp::<Received> {
+            code: "  123456  ".to_string(),
             state: PhantomData,
         };
 
-        let result = phone.validate();
+        let validated = otp.validate().unwrap();
+        assert_eq!(validated.code, "123456");
+    }
+
+    #[test]
+    fn test_otp_invalid_length_too_short() {
+        let otp = Otp::<Received> {
+            code: "12345".to_string(),
+            state: PhantomData,
+        };
+
+        let result = otp.validate();
         assert!(result.is_err());
         match result.unwrap_err() {
-            ValidationError::InvalidCountryCode(num) => assert_eq!(num, "1234567890"),
+            ValidationError::InvalidLength => {}
+            _ => panic!("Expected InvalidLength error"),
         }
     }
 
     #[test]
-    fn test_phonenumber_invalid_non_numeric_validation() {
-        let phone = PhoneNumber::<Received> {
-            number: "+123abc456".to_string(),
+    fn test_otp_invalid_length_too_long() {
+        let otp = Otp::<Received> {
+            code: "1234567".to_string(),
             state: PhantomData,
         };
 
-        let result = phone.validate();
+        let result = otp.validate();
         assert!(result.is_err());
         match result.unwrap_err() {
-            ValidationError::InvalidCountryCode(num) => assert_eq!(num, "+123abc456"),
+            ValidationError::InvalidLength => {}
+            _ => panic!("Expected InvalidLength error"),
         }
     }
 
     #[test]
-    fn test_phonenumber_empty_validation() {
-        let phone = PhoneNumber::<Received> {
-            number: String::new(),
+    fn test_otp_invalid_characters() {
+        let otp = Otp::<Received> {
+            code: "12a456".to_string(),
             state: PhantomData,
         };
 
-        let result = phone.validate();
+        let result = otp.validate();
         assert!(result.is_err());
         match result.unwrap_err() {
-            ValidationError::InvalidCountryCode(num) => assert_eq!(num, ""),
+            ValidationError::InvalidCharacters => {}
+            _ => panic!("Expected InvalidCharacters error"),
         }
     }
 
     #[test]
-    fn test_phonenumber_only_plus_validation() {
-        let phone = PhoneNumber::<Received> {
-            number: "+".to_string(),
+    fn test_otp_empty_validation() {
+        let otp = Otp::<Received> {
+            code: String::new(),
             state: PhantomData,
         };
 
-        let result = phone.validate();
-        assert!(result.is_err());
-    }
-
-    #[test]
-    fn test_phonenumber_whitespace_only_validation() {
-        let phone = PhoneNumber::<Received> {
-            number: "   ".to_string(),
-            state: PhantomData,
-        };
-
-        let result = phone.validate();
+        let result = otp.validate();
         assert!(result.is_err());
         match result.unwrap_err() {
-            ValidationError::InvalidCountryCode(num) => assert_eq!(num, ""),
+            ValidationError::InvalidLength => {}
+            _ => panic!("Expected InvalidLength error"),
         }
     }
 
     #[test]
-    fn test_phonenumber_with_dashes_validation() {
-        let phone = PhoneNumber::<Received> {
-            number: "+1-234-567-890".to_string(),
+    fn test_otp_whitespace_only_validation() {
+        let otp = Otp::<Received> {
+            code: "   ".to_string(),
             state: PhantomData,
         };
 
-        let result = phone.validate();
+        let result = otp.validate();
         assert!(result.is_err());
         match result.unwrap_err() {
-            ValidationError::InvalidCountryCode(num) => assert_eq!(num, "+1-234-567-890"),
+            ValidationError::InvalidLength => {}
+            _ => panic!("Expected InvalidLength error"),
         }
     }
 
     #[test]
-    fn test_phonenumber_with_spaces_validation() {
-        let phone = PhoneNumber::<Received> {
-            number: "+1 234 567 890".to_string(),
+    fn test_otp_with_special_characters() {
+        let otp = Otp::<Received> {
+            code: "123-45".to_string(),
             state: PhantomData,
         };
 
-        let result = phone.validate();
+        let result = otp.validate();
+        assert!(result.is_err());
+        match result.unwrap_err() {
+            ValidationError::InvalidCharacters => {}
+            _ => panic!("Expected InvalidCharacters error"),
+        }
+    }
+
+    #[test]
+    fn test_otp_with_spaces() {
+        let otp = Otp::<Received> {
+            code: "12 34 56".to_string(),
+            state: PhantomData,
+        };
+
+        let result = otp.validate();
         assert!(result.is_err());
     }
 
     #[test]
-    fn test_phonenumber_very_long_number() {
-        let phone = PhoneNumber::<Received> {
-            number: "+".to_string() + &"1".repeat(20),
+    fn test_otp_all_zeros() {
+        let otp = Otp::<Received> {
+            code: "000000".to_string(),
             state: PhantomData,
         };
 
-        let validated = phone.validate().unwrap();
-        assert_eq!(validated.number, "+".to_string() + &"1".repeat(20));
+        let validated = otp.validate().unwrap();
+        assert_eq!(validated.code, "000000");
     }
 
     #[test]
-    fn test_phonenumber_debug_redacts_pii() {
-        let phone = PhoneNumber::<Received> {
-            number: "+1234567890".to_string(),
+    fn test_otp_debug_redacts_pii() {
+        let otp = Otp::<Received> {
+            code: "123456".to_string(),
             state: PhantomData,
         };
 
-        let debug_output = format!("{phone:?}");
+        let debug_output = format!("{otp:?}");
         assert!(debug_output.contains("[redacted]"));
-        assert!(!debug_output.contains("1234567890"));
+        assert!(!debug_output.contains("123456"));
     }
 
     #[test]
-    fn test_phonenumber_validation_immutability() {
-        let phone = PhoneNumber::<Received> {
-            number: "+1234567890".to_string(),
+    fn test_otp_validation_immutability() {
+        let otp = Otp::<Received> {
+            code: "123456".to_string(),
             state: PhantomData,
         };
 
-        let original_number = phone.number.clone();
-        let _validated = phone.validate().unwrap();
-        // Original phone is consumed, this test ensures the validation doesn't modify unexpected state
-        assert_eq!(original_number, "+1234567890");
+        let original_code = otp.code.clone();
+        let _validated = otp.validate().unwrap();
+        // Original otp is consumed, this test ensures the validation doesn't modify unexpected state
+        assert_eq!(original_code, "123456");
     }
 
     #[test]
     fn test_validation_error_display() {
-        let error = ValidationError::InvalidCountryCode("invalid".to_string());
-        assert_eq!(format!("{error}"), "Invalid country code: invalid");
+        let error = ValidationError::InvalidLength;
+        assert_eq!(format!("{error}"), "OTP code must be exactly 6 digits");
+
+        let error = ValidationError::InvalidCharacters;
+        assert_eq!(format!("{error}"), "OTP code must contain only digits");
     }
 
     #[test]
     fn test_validation_error_debug() {
-        let error = ValidationError::InvalidCountryCode("invalid".to_string());
+        let error = ValidationError::InvalidLength;
         let debug_output = format!("{error:?}");
-        assert!(debug_output.contains("InvalidCountryCode"));
-        assert!(debug_output.contains("invalid"));
+        assert!(debug_output.contains("InvalidLength"));
+
+        let error = ValidationError::InvalidCharacters;
+        let debug_output = format!("{error:?}");
+        assert!(debug_output.contains("InvalidCharacters"));
     }
 
     #[tokio::test]
-    async fn test_phonenumber_handler_success() {
+    async fn test_otp_handler_success() {
         let app = create_test_app();
+        let session_id = test_uuid();
 
         let request = create_json_request(
             Method::POST,
-            "/phonenumber",
+            &format!("/otp/{session_id}"),
             json!({
-                "number": "+1234567890"
+                "code": "123456"
             }),
         );
 
@@ -297,15 +324,22 @@ mod tests {
         // Parse response to verify structure
         let response_json: serde_json::Value = serde_json::from_str(&body_str).unwrap();
         assert_eq!(response_json["ack"], true);
-        assert!(response_json["session_id"].is_string());
+        assert_eq!(response_json["session_id"], session_id.to_string());
         assert!(response_json["received_at"].is_string());
     }
 
     #[tokio::test]
-    async fn test_phonenumber_handler_missing_fields() {
+    async fn test_otp_handler_missing_fields() {
         let app = create_test_app();
+        let session_id = test_uuid();
 
-        let request = create_json_request(Method::POST, "/phonenumber", json!({}));
+        let request = create_json_request(
+            Method::POST,
+            &format!("/otp/{session_id}"),
+            json!({
+                // Missing "code" field
+            }),
+        );
 
         let response = app.oneshot(request).await.unwrap();
 
@@ -321,12 +355,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_phonenumber_handler_invalid_json() {
+    async fn test_otp_handler_invalid_json() {
         let app = create_test_app();
+        let session_id = test_uuid();
 
         let request = Request::builder()
             .method(Method::POST)
-            .uri("/phonenumber")
+            .uri(format!("/otp/{session_id}"))
             .header("content-type", "application/json")
             .body(Body::from("invalid json"))
             .unwrap();
@@ -337,14 +372,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_phonenumber_handler_wrong_http_method() {
+    async fn test_otp_handler_wrong_http_method() {
         let app = create_test_app();
+        let session_id = test_uuid();
 
         let request = create_json_request(
             Method::GET,
-            "/phonenumber",
+            &format!("/otp/{session_id}"),
             json!({
-                "number": "+1234567890"
+                "code": "123456"
             }),
         );
 
@@ -354,14 +390,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_phonenumber_handler_wrong_path() {
+    async fn test_otp_handler_wrong_path() {
         let app = create_test_app();
 
         let request = create_json_request(
             Method::POST,
             "/wrong-path",
             json!({
-                "number": "+1234567890"
+                "code": "123456"
             }),
         );
 
@@ -371,39 +407,32 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_phonenumber_handler_with_special_characters() {
+    async fn test_otp_handler_invalid_uuid() {
         let app = create_test_app();
 
         let request = create_json_request(
             Method::POST,
-            "/phonenumber",
+            "/otp/invalid-uuid",
             json!({
-                "number": "+1234567890"
+                "code": "123456"
             }),
         );
 
         let response = app.oneshot(request).await.unwrap();
 
-        assert_eq!(response.status(), StatusCode::ACCEPTED);
-
-        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
-            .await
-            .unwrap();
-        let body_str = String::from_utf8(body.to_vec()).unwrap();
-
-        let response_json: serde_json::Value = serde_json::from_str(&body_str).unwrap();
-        assert_eq!(response_json["ack"], true);
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     }
 
     #[tokio::test]
-    async fn test_phonenumber_session_id_consistency() {
+    async fn test_otp_session_id_consistency() {
         let app = create_test_app();
+        let session_id = test_uuid();
 
         let request = create_json_request(
             Method::POST,
-            "/phonenumber",
+            &format!("/otp/{session_id}"),
             json!({
-                "number": "+1234567890"
+                "code": "123456"
             }),
         );
 
@@ -414,28 +443,29 @@ mod tests {
         let body_str = String::from_utf8(body.to_vec()).unwrap();
 
         let response_json: serde_json::Value = serde_json::from_str(&body_str).unwrap();
-        let session_id = response_json["session_id"].as_str().unwrap();
+        let returned_session_id = response_json["session_id"].as_str().unwrap();
 
-        // Session ID should be a valid UUID
-        uuid::Uuid::parse_str(session_id).expect("Session ID should be a valid UUID");
+        // The returned session ID should match the input session ID
+        assert_eq!(returned_session_id, session_id.to_string());
     }
 
     #[tokio::test]
-    async fn test_phonenumber_handler_concurrent_requests() {
+    async fn test_otp_handler_concurrent_requests() {
         let app = create_test_app();
 
         let requests = (0..5).map(|i| {
             let app = app.clone();
+            let session_id = test_uuid();
             tokio::spawn(async move {
                 let request = create_json_request(
                     Method::POST,
-                    "/phonenumber",
+                    &format!("/otp/{session_id}"),
                     json!({
-                        "number": format!("+123456789{}", i)
+                        "code": format!("12345{}", i)
                     }),
                 );
 
-                app.oneshot(request).await.unwrap()
+                (app.oneshot(request).await.unwrap(), session_id)
             })
         });
 
@@ -447,7 +477,7 @@ mod tests {
 
         // All requests should succeed
         let mut session_ids = HashSet::new();
-        for response in responses {
+        for (response, expected_session_id) in responses {
             assert_eq!(response.status(), StatusCode::ACCEPTED);
 
             let body = axum::body::to_bytes(response.into_body(), usize::MAX)
@@ -458,7 +488,8 @@ mod tests {
             let response_json: serde_json::Value = serde_json::from_str(&body_str).unwrap();
             let session_id = response_json["session_id"].as_str().unwrap().to_string();
 
-            // Each session should have a unique ID
+            // Each session should match its expected ID
+            assert_eq!(session_id, expected_session_id.to_string());
             assert!(session_ids.insert(session_id));
         }
 
