@@ -26,7 +26,7 @@ pub enum SessionError {
 }
 
 /// Trait representing a single stage in the session flow
-trait Stage {}
+pub(crate) trait Stage {}
 
 /// Macro to define a new flow stage
 macro_rules! stage {
@@ -36,7 +36,7 @@ macro_rules! stage {
         /// This a zero-sized type, so it is used for compile-time checking
         /// and then erased, thus having zero runtime overhead
         #[derive(Debug, Clone, Copy)]
-        struct $name;
+        pub(crate) struct $name;
         impl Stage for $name {}
     };
 }
@@ -55,7 +55,7 @@ stage!(Finished);
 ///
 /// Free-flowing sessions are not multi-stage and can be interacted independently
 #[derive(Debug, Clone, Copy, Default)]
-enum FreeStage {
+pub(crate) enum FreeStage {
     /// Processing for this stage has not started yet
     #[default]
     NotStarted,
@@ -419,7 +419,8 @@ impl SessionManager {
                 Entry::Vacant(entry) => {
                     entry.insert(SessionStage::WaitingPhoneNumber(Session::new(session_id)));
                     tracing::info!(session_id = %session_id, "New session created");
-                    tracing::Span::current().record("session_id", tracing::field::display(session_id));
+                    tracing::Span::current()
+                        .record("session_id", tracing::field::display(session_id));
                     return session_id;
                 }
                 Entry::Occupied(_) => {
@@ -434,7 +435,7 @@ impl SessionManager {
     pub(crate) async fn get(&self, session_id: &Uuid) -> Option<SessionStage> {
         let sessions = self.sessions.read().await;
         let session = sessions.get(session_id).copied();
-        
+
         match &session {
             Some(stage) => {
                 tracing::debug!(
@@ -447,7 +448,7 @@ impl SessionManager {
                 tracing::warn!(session_id = %session_id, "Session not found");
             }
         }
-        
+
         session
     }
 
@@ -461,15 +462,15 @@ impl SessionManager {
         let stage = sessions
             .get_mut(session_id)
             .ok_or(SessionError::SessionNotFound)?;
-        
+
         let old_kind = stage.kind();
-        
+
         *stage = stage
             .transition()
             .ok_or(SessionError::SessionAlreadyFinished)?;
 
         let new_kind = stage.kind();
-        
+
         tracing::info!(
             session_id = %session_id,
             from_stage = ?old_kind,
@@ -490,10 +491,10 @@ impl SessionManager {
         let stage = sessions
             .get_mut(session_id)
             .ok_or(SessionError::SessionNotFound)?;
-        
+
         tracing::debug!(session_id = %session_id, "Advancing liveliness stage");
         stage.advance_liveliness()?;
-        
+
         tracing::info!(session_id = %session_id, "Liveliness stage advanced");
         Ok(())
     }
@@ -508,10 +509,10 @@ impl SessionManager {
         let stage = sessions
             .get_mut(session_id)
             .ok_or(SessionError::SessionNotFound)?;
-        
+
         tracing::debug!(session_id = %session_id, "Advancing scan stage");
         stage.advance_scan()?;
-        
+
         tracing::info!(session_id = %session_id, "Scan stage advanced");
         Ok(())
     }

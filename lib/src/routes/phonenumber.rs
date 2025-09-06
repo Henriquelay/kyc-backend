@@ -42,9 +42,9 @@ impl PhoneNumber<Received> {
     #[tracing::instrument(skip(self), fields(phone_number_length = self.number.len()))]
     fn validate(mut self) -> Result<PhoneNumber<Validated>, ValidationError> {
         tracing::debug!("Validating phone number");
-        
+
         self.number = self.number.trim().to_string();
-        
+
         // Basic validation: check if the number starts with '+' and is followed by at least one digit
         if self.number.starts_with('+')
             && self.number.len() > 1
@@ -74,7 +74,7 @@ async fn handler(
     Json(phone): Json<PhoneNumber<Received>>,
 ) -> Ack {
     tracing::info!("New session request received");
-    
+
     // Note: In a real implementation, we would validate the phone number
     // For now, we'll just log the validation attempt
     match phone.validate() {
@@ -93,7 +93,7 @@ async fn handler(
     let ack = Ack::from_session_id(session_id);
 
     tracing::info!(session_id = %session_id, "Session created, spawning background work");
-    tokio::spawn(async move { 
+    tokio::spawn(async move {
         tracing::info!(session_id = %session_id, "Background work started");
         if let Err(err) = worker.work(&session_id).await {
             tracing::error!(session_id = %session_id, error = %err, "Background work failed");
@@ -136,7 +136,7 @@ mod tests {
     }
 
     /// Helper function to create JSON request
-    fn create_json_request(method: Method, uri: &str, body: serde_json::Value) -> Request<Body> {
+    fn create_json_request(method: Method, uri: &str, body: &serde_json::Value) -> Request<Body> {
         Request::builder()
             .method(method)
             .uri(uri)
@@ -316,7 +316,7 @@ mod tests {
         let request = create_json_request(
             Method::POST,
             "/phonenumber",
-            json!({
+            &json!({
                 "number": "+1234567890"
             }),
         );
@@ -341,7 +341,7 @@ mod tests {
     async fn test_phonenumber_handler_missing_fields() {
         let app = create_test_app();
 
-        let request = create_json_request(Method::POST, "/phonenumber", json!({}));
+        let request = create_json_request(Method::POST, "/phonenumber", &json!({}));
 
         let response = app.oneshot(request).await.unwrap();
 
@@ -379,7 +379,7 @@ mod tests {
         let request = create_json_request(
             Method::GET,
             "/phonenumber",
-            json!({
+            &json!({
                 "number": "+1234567890"
             }),
         );
@@ -396,7 +396,7 @@ mod tests {
         let request = create_json_request(
             Method::POST,
             "/wrong-path",
-            json!({
+            &json!({
                 "number": "+1234567890"
             }),
         );
@@ -413,7 +413,7 @@ mod tests {
         let request = create_json_request(
             Method::POST,
             "/phonenumber",
-            json!({
+            &json!({
                 "number": "+1234567890"
             }),
         );
@@ -438,7 +438,7 @@ mod tests {
         let request = create_json_request(
             Method::POST,
             "/phonenumber",
-            json!({
+            &json!({
                 "number": "+1234567890"
             }),
         );
@@ -466,7 +466,7 @@ mod tests {
                 let request = create_json_request(
                     Method::POST,
                     "/phonenumber",
-                    json!({
+                    &json!({
                         "number": format!("+123456789{}", i)
                     }),
                 );

@@ -47,7 +47,7 @@ impl LivenessCheck<Received> {
     #[tracing::instrument(skip(self), fields(confirmed = self.confirmation))]
     fn validate(self) -> Result<LivenessCheck<Validated>, ValidationError> {
         tracing::debug!("Validating liveness check");
-        
+
         if !self.confirmation {
             tracing::warn!("Liveness check validation failed: not confirmed");
             return Err(ValidationError::NotConfirmed);
@@ -68,7 +68,7 @@ async fn handler(
     Json(liveness): Json<LivenessCheck<Received>>,
 ) -> Json<Ack> {
     tracing::info!(session_id = %session_id, "Liveness check request received");
-    
+
     // Validate the liveness check
     match liveness.validate() {
         Ok(_validated_liveness) => {
@@ -87,7 +87,7 @@ async fn handler(
     let ack = Ack::from_session_id(session_id);
 
     tracing::info!(session_id = %session_id, "Spawning liveness check background work");
-    tokio::spawn(async move { 
+    tokio::spawn(async move {
         tracing::info!(session_id = %session_id, "Liveness check background work started");
         if let Err(err) = worker.work_liveness(&session_id).await {
             tracing::error!(session_id = %session_id, error = %err, "Liveness check background work failed");
@@ -130,7 +130,7 @@ mod tests {
     }
 
     /// Helper function to create JSON request
-    fn create_json_request(method: Method, uri: &str, body: serde_json::Value) -> Request<Body> {
+    fn create_json_request(method: Method, uri: &str, body: &serde_json::Value) -> Request<Body> {
         Request::builder()
             .method(method)
             .uri(uri)
@@ -215,7 +215,7 @@ mod tests {
         let request = create_json_request(
             Method::POST,
             &format!("/liveness-check/{session_id}"),
-            json!({
+            &json!({
                 "confirmation": true
             }),
         );
@@ -244,7 +244,7 @@ mod tests {
         let request = create_json_request(
             Method::POST,
             &format!("/liveness-check/{session_id}"),
-            json!({
+            &json!({
                 // Missing confirmation field
             }),
         );
@@ -287,7 +287,7 @@ mod tests {
         let request = create_json_request(
             Method::GET,
             &format!("/liveness-check/{session_id}"),
-            json!({
+            &json!({
                 "confirmation": true
             }),
         );
@@ -304,7 +304,7 @@ mod tests {
         let request = create_json_request(
             Method::POST,
             "/wrong-path",
-            json!({
+            &json!({
                 "confirmation": true
             }),
         );
@@ -321,7 +321,7 @@ mod tests {
         let request = create_json_request(
             Method::POST,
             "/liveness-check/invalid-uuid",
-            json!({
+            &json!({
                 "confirmation": true
             }),
         );
@@ -339,7 +339,7 @@ mod tests {
         let request = create_json_request(
             Method::POST,
             &format!("/liveness-check/{session_id}"),
-            json!({
+            &json!({
                 "confirmation": false
             }),
         );
@@ -367,7 +367,7 @@ mod tests {
         let request = create_json_request(
             Method::POST,
             &format!("/liveness-check/{session_id}"),
-            json!({
+            &json!({
                 "confirmation": true
             }),
         );
@@ -396,7 +396,7 @@ mod tests {
                 let request = create_json_request(
                     Method::POST,
                     &format!("/liveness-check/{session_id}"),
-                    json!({
+                    &json!({
                         "confirmation": true
                     }),
                 );

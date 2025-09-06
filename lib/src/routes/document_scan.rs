@@ -58,7 +58,7 @@ impl DocumentScan<Received> {
     #[tracing::instrument(skip(self), fields(name_length = self.full_name.len(), address_length = self.address.len()))]
     fn validate(self) -> Result<DocumentScan<Validated>, ValidationError> {
         tracing::debug!("Validating document scan data");
-        
+
         let name = self.full_name.trim().to_owned();
         let day_of_birth = self.day_of_birth.trim().to_owned();
         let address = self.address.trim().to_owned();
@@ -95,7 +95,7 @@ async fn handler(
     Json(doc_scan): Json<DocumentScan<Received>>,
 ) -> Ack {
     tracing::info!(session_id = %session_id, "Document scan request received");
-    
+
     // Validate the document scan data
     match doc_scan.validate() {
         Ok(_validated_doc_scan) => {
@@ -114,7 +114,7 @@ async fn handler(
     let ack = Ack::from_session_id(session_id);
 
     tracing::info!(session_id = %session_id, "Spawning document scan background work");
-    tokio::spawn(async move { 
+    tokio::spawn(async move {
         tracing::info!(session_id = %session_id, "Document scan background work started");
         if let Err(err) = worker.work_scan(&session_id).await {
             tracing::error!(session_id = %session_id, error = %err, "Document scan background work failed");

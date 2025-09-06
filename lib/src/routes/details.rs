@@ -54,7 +54,7 @@ impl Details<Received> {
     #[tracing::instrument(skip(self), fields(name_length = self.full_name.len(), ssn_length = self.ssn.len()))]
     fn validate(self) -> Result<Details<Validated>, ValidationError> {
         tracing::debug!("Validating personal details");
-        
+
         // Validate that the date is in the past
         let today = chrono::Local::now().date_naive();
         if self.day_of_birth > today {
@@ -83,7 +83,7 @@ async fn handler(
     Json(details): Json<Details<Received>>,
 ) -> Json<Ack> {
     tracing::info!(session_id = %session_id, "Personal details submission request received");
-    
+
     // Validate the details
     match details.validate() {
         Ok(_validated_details) => {
@@ -102,7 +102,7 @@ async fn handler(
     let ack = Ack::from_session_id(session_id);
 
     tracing::info!(session_id = %session_id, "Spawning personal details background work");
-    tokio::spawn(async move { 
+    tokio::spawn(async move {
         tracing::info!(session_id = %session_id, "Personal details background work started");
         if let Err(err) = worker.work(&session_id).await {
             tracing::error!(session_id = %session_id, error = %err, "Personal details background work failed");
@@ -146,7 +146,7 @@ mod tests {
     }
 
     /// Helper function to create JSON request
-    fn create_json_request(method: Method, uri: &str, body: serde_json::Value) -> Request<Body> {
+    fn create_json_request(method: Method, uri: &str, body: &serde_json::Value) -> Request<Body> {
         Request::builder()
             .method(method)
             .uri(uri)
@@ -296,7 +296,7 @@ mod tests {
         let request = create_json_request(
             Method::POST,
             &format!("/details/{session_id}"),
-            json!({
+            &json!({
                 "full_name": "John Doe",
                 "day_of_birth": "1990-01-15",
                 "ssn": "123-45-6789"
@@ -327,7 +327,7 @@ mod tests {
         let request = create_json_request(
             Method::POST,
             &format!("/details/{session_id}"),
-            json!({
+            &json!({
                 "full_name": "John Doe",
                 "day_of_birth": "1990-01-15"
             }),
@@ -371,7 +371,7 @@ mod tests {
         let request = create_json_request(
             Method::GET,
             &format!("/details/{session_id}"),
-            json!({
+            &json!({
                 "full_name": "John Doe",
                 "day_of_birth": "1990-01-15",
                 "ssn": "123-45-6789"
@@ -390,7 +390,7 @@ mod tests {
         let request = create_json_request(
             Method::POST,
             "/wrong-path",
-            json!({
+            &json!({
                 "full_name": "John Doe",
                 "day_of_birth": "1990-01-15",
                 "ssn": "123-45-6789"
@@ -409,7 +409,7 @@ mod tests {
         let request = create_json_request(
             Method::POST,
             "/details/invalid-uuid",
-            json!({
+            &json!({
                 "full_name": "John Doe",
                 "day_of_birth": "1990-01-15",
                 "ssn": "123-45-6789"
@@ -429,7 +429,7 @@ mod tests {
         let request = create_json_request(
             Method::POST,
             &format!("/details/{session_id}"),
-            json!({
+            &json!({
                 "full_name": "John Doe",
                 "day_of_birth": "invalid-date",
                 "ssn": "123-45-6789"
@@ -449,7 +449,7 @@ mod tests {
         let request = create_json_request(
             Method::POST,
             &format!("/details/{session_id}"),
-            json!({
+            &json!({
                 "full_name": "John Doe",
                 "day_of_birth": "1990-01-15",
                 "ssn": "123-45-6789"
@@ -480,7 +480,7 @@ mod tests {
                 let request = create_json_request(
                     Method::POST,
                     &format!("/details/{session_id}"),
-                    json!({
+                    &json!({
                         "full_name": format!("John Doe {}", i),
                         "day_of_birth": "1990-01-15",
                         "ssn": format!("123-45-678{}", i)

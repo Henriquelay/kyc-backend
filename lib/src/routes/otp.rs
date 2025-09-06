@@ -49,7 +49,7 @@ impl Otp<Received> {
     #[tracing::instrument(skip(self), fields(code_length = self.code.len()))]
     fn validate(self) -> Result<Otp<Validated>, ValidationError> {
         tracing::debug!("Validating OTP code");
-        
+
         let code = self.code.trim().to_owned();
 
         if code.len() != 6 {
@@ -81,7 +81,7 @@ async fn handler(
     Json(otp): Json<Otp<Received>>,
 ) -> Ack {
     tracing::info!(session_id = %session_id, "OTP verification request received");
-    
+
     // Validate the OTP
     match otp.validate() {
         Ok(_validated_otp) => {
@@ -100,7 +100,7 @@ async fn handler(
     let ack = Ack::from_session_id(session_id);
 
     tracing::info!(session_id = %session_id, "Spawning OTP background work");
-    tokio::spawn(async move { 
+    tokio::spawn(async move {
         tracing::info!(session_id = %session_id, "OTP background work started");
         if let Err(err) = worker.work(&ack.session_id).await {
             tracing::error!(session_id = %session_id, error = %err, "OTP background work failed");
@@ -143,7 +143,7 @@ mod tests {
     }
 
     /// Helper function to create JSON request
-    fn create_json_request(method: Method, uri: &str, body: serde_json::Value) -> Request<Body> {
+    fn create_json_request(method: Method, uri: &str, body: &serde_json::Value) -> Request<Body> {
         Request::builder()
             .method(method)
             .uri(uri)
@@ -188,9 +188,9 @@ mod tests {
 
         let result = otp.validate();
         assert!(result.is_err());
-        match result.unwrap_err() {
-            ValidationError::InvalidLength => {}
-            _ => panic!("Expected InvalidLength error"),
+        if let ValidationError::InvalidLength = result.unwrap_err() {
+        } else {
+            panic!("Expected InvalidLength error")
         }
     }
 
@@ -203,9 +203,9 @@ mod tests {
 
         let result = otp.validate();
         assert!(result.is_err());
-        match result.unwrap_err() {
-            ValidationError::InvalidLength => {}
-            _ => panic!("Expected InvalidLength error"),
+        if let ValidationError::InvalidLength = result.unwrap_err() {
+        } else {
+            panic!("Expected InvalidLength error")
         }
     }
 
@@ -218,9 +218,9 @@ mod tests {
 
         let result = otp.validate();
         assert!(result.is_err());
-        match result.unwrap_err() {
-            ValidationError::InvalidCharacters => {}
-            _ => panic!("Expected InvalidCharacters error"),
+        if let ValidationError::InvalidCharacters = result.unwrap_err() {
+        } else {
+            panic!("Expected InvalidCharacters error")
         }
     }
 
@@ -233,9 +233,9 @@ mod tests {
 
         let result = otp.validate();
         assert!(result.is_err());
-        match result.unwrap_err() {
-            ValidationError::InvalidLength => {}
-            _ => panic!("Expected InvalidLength error"),
+        if let ValidationError::InvalidLength = result.unwrap_err() {
+        } else {
+            panic!("Expected InvalidLength error")
         }
     }
 
@@ -248,9 +248,9 @@ mod tests {
 
         let result = otp.validate();
         assert!(result.is_err());
-        match result.unwrap_err() {
-            ValidationError::InvalidLength => {}
-            _ => panic!("Expected InvalidLength error"),
+        if let ValidationError::InvalidLength = result.unwrap_err() {
+        } else {
+            panic!("Expected InvalidLength error")
         }
     }
 
@@ -263,9 +263,9 @@ mod tests {
 
         let result = otp.validate();
         assert!(result.is_err());
-        match result.unwrap_err() {
-            ValidationError::InvalidCharacters => {}
-            _ => panic!("Expected InvalidCharacters error"),
+        if let ValidationError::InvalidCharacters = result.unwrap_err() {
+        } else {
+            panic!("Expected InvalidCharacters error")
         }
     }
 
@@ -344,7 +344,7 @@ mod tests {
         let request = create_json_request(
             Method::POST,
             &format!("/otp/{session_id}"),
-            json!({
+            &json!({
                 "code": "123456"
             }),
         );
@@ -373,7 +373,7 @@ mod tests {
         let request = create_json_request(
             Method::POST,
             &format!("/otp/{session_id}"),
-            json!({
+            &json!({
                 // Missing "code" field
             }),
         );
@@ -416,7 +416,7 @@ mod tests {
         let request = create_json_request(
             Method::GET,
             &format!("/otp/{session_id}"),
-            json!({
+            &json!({
                 "code": "123456"
             }),
         );
@@ -433,7 +433,7 @@ mod tests {
         let request = create_json_request(
             Method::POST,
             "/wrong-path",
-            json!({
+            &json!({
                 "code": "123456"
             }),
         );
@@ -450,7 +450,7 @@ mod tests {
         let request = create_json_request(
             Method::POST,
             "/otp/invalid-uuid",
-            json!({
+            &json!({
                 "code": "123456"
             }),
         );
@@ -468,7 +468,7 @@ mod tests {
         let request = create_json_request(
             Method::POST,
             &format!("/otp/{session_id}"),
-            json!({
+            &json!({
                 "code": "123456"
             }),
         );
@@ -497,7 +497,7 @@ mod tests {
                 let request = create_json_request(
                     Method::POST,
                     &format!("/otp/{session_id}"),
-                    json!({
+                    &json!({
                         "code": format!("12345{}", i)
                     }),
                 );

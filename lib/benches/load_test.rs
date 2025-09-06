@@ -152,10 +152,10 @@ fn latency_benchmark(c: &mut Criterion) {
                 let start = Instant::now();
                 let _response = client
                     .post(format!("{BASE_URL}/session/{session_id}/details"))
-                    .json(&serde_json::json!({ 
-                        "full_name": "John Doe", 
-                        "day_of_birth": "1990-01-01", 
-                        "ssn": "123-45-6789" 
+                    .json(&serde_json::json!({
+                        "full_name": "John Doe",
+                        "day_of_birth": "1990-01-01",
+                        "ssn": "123-45-6789"
                     }))
                     .send()
                     .await
@@ -176,10 +176,10 @@ fn latency_benchmark(c: &mut Criterion) {
                 let start = Instant::now();
                 let _response = client
                     .post(format!("{BASE_URL}/session/{session_id}/document-scan"))
-                    .json(&serde_json::json!({ 
-                        "full_name": "John Doe", 
-                        "day_of_birth": "1990-01-01", 
-                        "ssn": "123-45-6789" 
+                    .json(&serde_json::json!({
+                        "full_name": "John Doe",
+                        "day_of_birth": "1990-01-01",
+                        "ssn": "123-45-6789"
                     }))
                     .send()
                     .await
