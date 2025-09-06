@@ -1,0 +1,28 @@
+# Docker-specific ignores
+target/
+Dockerfile
+.dockerignore
+docker-compose.yml
+nginx.conf
+
+# Git
+.git/
+.gitignore
+
+# IDE
+.vscode/
+.idea/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+
+# Documentation that's not needed in container
+*.md
+
+# Development files
+flake.nix
+flake.lock
